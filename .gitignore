@@ -1,0 +1,45 @@
+# Local assignment materials: retain on developer machine, publish only with permission
+/docs/ASSIGNMENT.docx
+/docs/ASSIGNMENT_TEXT.md
+# Secrets and machine-specific config
+.env
+.env.*
+!.env.example
+**/local.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+**/secrets.properties
+# Android / Gradle
+.gradle/
+**/build/
+.idea/
+*.iml
+*.apk
+*.aab
+# Python
+.venv/
+.uv-python/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+# Runtime data (approved evaluation data and samples belong in separate directories)
+/runtime/
+/backend/data/
+/backend/runtime/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+/logs/
+/private-media/
+# OS
+.DS_Store
+Thumbs.db
