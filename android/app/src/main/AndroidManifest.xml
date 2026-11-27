@@ -7,6 +7,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
+        android:name=".FieldCaptureApplication"
         android:allowBackup="false"
         android:label="FieldCapture"
         android:supportsRtl="true"

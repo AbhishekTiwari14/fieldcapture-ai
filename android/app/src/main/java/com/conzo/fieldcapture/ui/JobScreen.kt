@@ -1,0 +1,263 @@
+package com.conzo.fieldcapture.ui
+
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.conzo.fieldcapture.JobViewModel
+import com.conzo.fieldcapture.jobs.CaptureRecord
+import com.conzo.fieldcapture.jobs.EvidenceAvailability
+import com.conzo.fieldcapture.jobs.JobCommand
+import com.conzo.fieldcapture.jobs.JobRecord
+import com.conzo.fieldcapture.jobs.Observation
+
+@Composable
+internal fun JobScreen(
+    model: JobViewModel,
+    requestNearby: () -> Unit,
+    requestCamera: () -> Unit,
+    requestDat: () -> Unit,
+    registerDat: () -> Unit,
+    openSettings: () -> Unit,
+    export: (String) -> Unit,
+) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val job = state.active
+    var creating by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = job != null) { model.goToList() }
+    MaterialTheme {
+        Scaffold { padding ->
+            Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 12.dp)) {
+                if (job != null) TextButton(model::goToList, enabled = !state.busy) { Text("All jobs") }
+                Text(job?.title ?: "FieldCapture jobs", style = MaterialTheme.typography.headlineSmall)
+                if (state.busy) Text("Working…")
+                if (state.message.isNotEmpty()) Text(state.message)
+
+                key(job?.id) {
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (job == null) {
+                            Button({ creating = true }, enabled = !state.busy) { Text("Create job") }
+                            if (state.jobs.isEmpty() && !state.busy && state.message.isEmpty()) Text("No jobs yet.")
+                            if (state.message == "Could not load jobs.") TextButton(model::refresh) { Text("Retry load") }
+                            state.jobs.forEach { row ->
+                                OutlinedButton({ model.open(row.id) }, Modifier.fillMaxWidth(), enabled = !state.busy) {
+                                    Text(row.title)
+                                }
+                            }
+                        } else {
+                            Workspace(job, model, state.busy, state.message, export) { actions ->
+                                CameraPanel(
+                                    model, requestNearby, requestCamera, requestDat, registerDat, openSettings, actions,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (creating) {
+            TitleDialog("Create job", "", { creating = false }) { title ->
+                creating = false
+                model.create(title)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Workspace(
+    job: JobRecord,
+    model: JobViewModel,
+    busy: Boolean,
+    message: String,
+    export: (String) -> Unit,
+    camera: @Composable (@Composable (Boolean) -> Unit) -> Unit,
+) {
+    var reviewing by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    var damage by rememberSaveable { mutableStateOf(false) }
+    var addingNote by rememberSaveable { mutableStateOf(false) }
+    var room by rememberSaveable { mutableStateOf("") }
+    var surface by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(message) {
+        if (message == "Note saved.") note = ""
+    }
+
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (reviewing) OutlinedButton({ reviewing = false }) { Text("Live camera") }
+        else OutlinedButton({ reviewing = true }) { Text("Review (${job.captures.size})") }
+        TextButton({ addingNote = true }, enabled = !busy) { Text("Add note") }
+        TextButton({ export(job.id) }, enabled = !busy) { Text("Export JSON") }
+    }
+
+    if (reviewing) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton({ editing = true }, enabled = !busy) { Text("Rename job") }
+            TextButton({ deleting = true }, enabled = !busy) { Text("Delete job") }
+        }
+        if (job.captures.isEmpty()) Text("No saved captures or notes.")
+        job.captures.asReversed().forEach { capture ->
+            key(capture.id) { SavedCapture(capture, model) }
+        }
+    } else {
+        camera { fresh ->
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button({ model.submit(JobCommand.CaptureNameplate) }, enabled = fresh && !busy) {
+                    Text("Capture nameplate")
+                }
+                Button({ damage = true }, enabled = fresh && !busy) { Text("Capture damage") }
+            }
+        }
+    }
+
+    if (damage) {
+        AlertDialog(
+            onDismissRequest = { damage = false },
+            title = { Text("Capture damage") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(room, { room = it }, label = { Text("Room") }, singleLine = true)
+                    OutlinedTextField(surface, { surface = it }, label = { Text("Surface") }, singleLine = true)
+                }
+            },
+            dismissButton = { TextButton({ damage = false }) { Text("Cancel") } },
+            confirmButton = {
+                Button(
+                    {
+                        damage = false
+                        model.submit(JobCommand.CaptureDamage(room, surface))
+                    },
+                    enabled = room.isNotBlank() && surface.isNotBlank() && !busy,
+                ) { Text("Save damage") }
+            },
+        )
+    }
+    if (addingNote) {
+        AlertDialog(
+            onDismissRequest = { addingNote = false },
+            title = { Text("Add note") },
+            text = { OutlinedTextField(note, { note = it }, label = { Text("Note") }, minLines = 3) },
+            dismissButton = { TextButton({ addingNote = false }) { Text("Cancel") } },
+            confirmButton = {
+                Button(
+                    {
+                        addingNote = false
+                        model.submit(JobCommand.AddNote(note))
+                    },
+                    enabled = note.isNotBlank() && !busy,
+                ) { Text("Save note") }
+            },
+        )
+    }
+    if (editing) {
+        TitleDialog("Rename job", job.title, { editing = false }) { title ->
+            editing = false
+            model.rename(title)
+        }
+    }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text("Delete job?") },
+            text = { Text("This removes the job and its locally saved evidence.") },
+            dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
+            confirmButton = {
+                Button({
+                    deleting = false
+                    model.delete()
+                }, enabled = !busy) { Text("Delete job") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TitleDialog(title: String, initial: String, dismiss: () -> Unit, save: (String) -> Unit) {
+    var value by rememberSaveable { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value, { value = it }, label = { Text("Job name") }, singleLine = true) },
+        dismissButton = { TextButton(dismiss) { Text("Cancel") } },
+        confirmButton = { Button({ save(value) }, enabled = value.isNotBlank()) { Text("Save job") } },
+    )
+}
+
+@Composable
+private fun SavedCapture(capture: CaptureRecord, model: JobViewModel) {
+    var showing by rememberSaveable { mutableStateOf(false) }
+    val label = when (val observation = capture.observation) {
+        is Observation.Nameplate -> "Nameplate"
+        is Observation.Damage -> "Damage · ${observation.room} · ${observation.surface}"
+        is Observation.Note -> "Note"
+    }
+    HorizontalDivider()
+    Text(label, style = MaterialTheme.typography.titleMedium)
+    Text(capture.capturedAt, style = MaterialTheme.typography.bodySmall)
+    val note = capture.observation as? Observation.Note
+    if (note != null) Text(note.text)
+    capture.evidence?.let { evidence ->
+        if (evidence.availability == EvidenceAvailability.MISSING) Text("Saved image is missing.")
+        else TextButton({ showing = true }) { Text("View image") }
+    }
+    if (showing) SavedImageDialog(capture, label, model) { showing = false }
+}
+
+@Composable
+private fun SavedImageDialog(capture: CaptureRecord, label: String, model: JobViewModel, close: () -> Unit) {
+    val bitmap by produceState<Pair<Boolean, Bitmap?>>(false to null, capture) {
+        value = true to model.preview(capture)
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = { TextButton(close) { Text("Close") } },
+        title = { Text(label) },
+        text = {
+            val image = bitmap.second
+            if (image != null) {
+                Image(
+                    image.asImageBitmap(), "Saved DAT image",
+                    Modifier.fillMaxWidth().height(280.dp), contentScale = ContentScale.Fit,
+                )
+            } else {
+                Text(if (bitmap.first) "Saved image is unavailable." else "Loading image…")
+            }
+        },
+    )
+}

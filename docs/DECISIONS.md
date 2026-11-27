@@ -23,6 +23,8 @@ Accepted planning direction does not establish implementation success. Status: p
 | D17 | Local brief ignored by Git | Original unchanged and text reference available to Codex locally. Publish only with permission; requirements and architecture can be committed. |
 | D18 | Monorepo and scoped agent tasks | Clear module boundaries, incremental commits, reviewable and live-change friendly. |
 | D19 | Detect stale frames from monotonic arrival time | The app watches for 3 seconds without a new DAT frame and checks frame age again at capture. Recovery waits for the old session to stop and makes at most three automatic attempts, with 1, 2 and 4 second backoff. Three seconds of fresh frames restore the budget. A failed recovery offers an explicit retry. Thresholds are initial integration settings. |
+| D20 | Room rows and private PNG evidence | Room 2.8.4 uses a versioned database with foreign keys for jobs, captures and the outbox. Synchronized PNG writes and atomic rename precede the capture and outbox transaction. Startup removes orphan files and reads surface absent or truncated evidence while preserving capture metadata. |
+| D21 | Versioned typed JSON and Android document export | Kotlin serialization encodes typed observations and explicit nulls. Damage location entered by the technician stays separate from extracted fields. The file picker exports JSON with relative private evidence references and SHA-256 hashes. The Phase 2 workspace opens those images locally. |
 
 ## Open risks to close
 - Exact SDK artifact/revision, JDK/AGP/Gradle matrix, official sample build, registration, permission and MockDeviceKit audio/video paths. Resolve Phase 1A. Java 25 works only for verified smoke project; alternate JDK may be needed.
