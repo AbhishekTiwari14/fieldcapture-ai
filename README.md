@@ -1,10 +1,10 @@
 # FieldCapture
 Hands-free field inspection prototype for Meta AI glasses using DAT 1.0.x and MockDeviceKit. Designed to turn voice-directed evidence capture into reviewable structured job records and draft estimate items.
 
-**Status: planning complete; environment smoke test passed; DAT integration not yet verified.** No app, backend, benchmark or APK exists in this repository yet.
+**Status.** The Android diagnostic app integrates DAT 1.0.1 and MockDeviceKit. The progress log records the current build and phone verification. [Progress](docs/PROGRESS.md)
 
 ## Developer start
-Read [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md), [implementation plan](docs/IMPLEMENTATION_PLAN.md) and [progress](docs/PROGRESS.md). Start only with [Phase 1A](docs/PHASE_1A_PROMPT.md). `AGENTS.md` governs coding tasks. The local original assignment and text reference are ignored by Git by default; share them only if authorized.
+Open `android/` in Android Studio with JDK 17 and Android SDK 36. From that directory, run `gradlew.bat :app:testDebugUnitTest :app:assembleDebug` on Windows. The debug app provides a MockDeviceKit screen and uses the phone's rear camera after Android permission is granted. [Phone verification](docs/PROGRESS.md), [Pinned Meta sample](https://github.com/meta/meta-wearables-dat-android/tree/f4371bc9f90249d51eb07d7f8a61e8d829294f16/samples/CameraAccess)
 
 ## Intended architecture
 ```mermaid

@@ -6,7 +6,7 @@ Accepted planning direction does not establish implementation success. Status: p
 |---|---|---|
 | D01 | Native Android Kotlin/Compose over React Native | Official native SDK, less bridging; unfamiliar Kotlin mitigated via focused learning, simple modules. |
 | D02 | DAT 1.0.1 preferred | Brief DAT 1.0; patch version candidate. Verify exact tag/artifact and sample. Latest documentation may use 1.1 features. Do not silently upgrade. |
-| D03 | Application pause/resume on 1.0.x | Earlier planning identified potential native pause/resume version discrepancy; verify official changelog/API and define semantics based on real behavior, not assumptions. |
+| D03 | Application pause/resume on DAT 1.0.1 | Pause closes the camera capability and clears its frame while preserving a usable DAT session. Resume attaches a new camera capability. Backgrounding releases the session and preserves the user's start/pause/stop intent in memory. Native device-reported pauses suspend the frame watchdog. |
 | D04 | Genuine MockDeviceKit | No glasses required; use actual phone camera or own recorded video fed through SDK, not bypass. Mock cannot validate real optics/radio/battery/thermal/PPE. |
 | D05 | Phone mic offline fallback | Brief permits if mock audio unavailable; verify real speech vs injected event; document fallback cause. Vosk candidate, bundled assets/license checked. |
 | D06 | Offline-first with local quality gate | Immediate durable ACK before cloud; Room + private files + outbox, server idempotency. No claims of absolute zero loss. |
@@ -22,6 +22,7 @@ Accepted planning direction does not establish implementation success. Status: p
 | D16 | Target zero spend | $50 brief cap, receipts if approved; no billing/paid services without approval. |
 | D17 | Local brief ignored by Git | Original unchanged and text reference available to Codex locally. Publish only with permission; requirements and architecture can be committed. |
 | D18 | Monorepo and scoped agent tasks | Clear module boundaries, incremental commits, reviewable and live-change friendly. |
+| D19 | Detect stale frames from monotonic arrival time | The app watches for 3 seconds without a new DAT frame and checks frame age again at capture. Recovery waits for the old session to stop and makes at most three automatic attempts, with 1, 2 and 4 second backoff. Three seconds of fresh frames restore the budget. A failed recovery offers an explicit retry. Thresholds are initial integration settings. |
 
 ## Open risks to close
 - Exact SDK artifact/revision, JDK/AGP/Gradle matrix, official sample build, registration, permission and MockDeviceKit audio/video paths. Resolve Phase 1A. Java 25 works only for verified smoke project; alternate JDK may be needed.
