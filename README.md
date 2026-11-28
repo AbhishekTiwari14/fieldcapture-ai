@@ -1,7 +1,7 @@
 # FieldCapture
 Hands-free field inspection prototype for Meta AI glasses using DAT 1.0.x and MockDeviceKit. Designed to turn voice-directed evidence capture into reviewable structured job records and draft estimate items.
 
-**Status.** The Android app saves quality-checked DAT images and notes locally. Review can request structured extraction and draft estimates from the local FastAPI backend. Results are included in job JSON. Automatic upload and retries are later phases. [Verification results](docs/PROGRESS.md)
+**Status.** The Android app saves quality-checked DAT images and notes locally. WorkManager delivers saved observations to a configured FastAPI backend when connectivity is available. Review and job JSON show upload state, extraction results and draft estimates. [Verification results](docs/PROGRESS.md)
 
 ## Developer start
 Open `android/` in Android Studio with JDK 17 and Android SDK 36. From that directory, download the model once and build with PowerShell. Gradle checks the archive SHA-256 and packages it in the APK, so the phone can install the speech model on first use while offline.
@@ -69,9 +69,9 @@ python -m venv .venv
 
 Configure `GEMINI_API_KEY` in the Git-ignored `.env` using `.env.example` as a template. Set `FIELDCAPTURE_FREE_TIER_CONFIRMED=true` only for a billing-disabled project and evidence approved for Google's free-tier processing. The provider is disabled without both values. The default is `gemini-3.5-flash-lite`, selected on the three-image development run. The backend accepts explicit local requests, and its SQLite file defaults to `runtime/fieldcapture.sqlite3`. [Gemini pricing and data-use terms](https://ai.google.dev/gemini-api/docs/pricing)
 
-For USB debugging, run `adb reverse tcp:8000 tcp:8000`. Open an existing job, choose **Review**, then **Extract fields** on a saved observation. Review shows the processing state, values, evidence provenance and uncalibrated confidence. **Export JSON** includes the source observation, optional OCR lines, results and draft items. Draft items are suggestions for review, with unknown quantities. A failed request can be retried from Review. The original evidence and local outbox entry remain available.
+For USB debugging, run `adb reverse tcp:8000 tcp:8000` while Android has a network connection. The app queues existing pending observations and new captures automatically. Review shows upload and extraction separately, along with values, evidence provenance and uncalibrated confidence. Use **Retry synchronization** or **Retry extraction** on the relevant failed item. **Export JSON** includes the original observation, optional OCR lines, results and draft items with unknown quantities. Original evidence remains on the phone.
 
-The local contract uses `PUT /v1/jobs/{job_id}/captures/{capture_id}` to durably accept the original payload, `POST …/extract` to request extraction, and `GET` on the capture URL to read the current result. A replay with the same original evidence is idempotent. Reusing a capture ID for a different original returns HTTP 409. The debug APK permits HTTP only to loopback. Keep the development API bound to localhost.
+The local contract uses `PUT /v1/jobs/{job_id}/captures/{capture_id}` to durably accept the original payload, `POST …/extract` for independent extraction, and `GET` on the capture URL to read the current result. A replay with the same original evidence is idempotent. Reusing a capture ID for a different original returns HTTP 409. The debug APK permits HTTP only to loopback. Keep the development API bound to localhost. Enable cloud inference only for evidence approved for the configured provider.
 
 ## Intended architecture
 ```mermaid

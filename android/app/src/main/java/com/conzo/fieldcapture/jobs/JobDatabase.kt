@@ -9,6 +9,8 @@ import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "jobs")
 internal data class JobRow(
@@ -53,7 +55,7 @@ internal data class OutboxRow(
     val lastError: String? = null,
 )
 
-internal data class CapturePayload(val payloadJson: String, val status: SyncStatus)
+internal data class CapturePayload(val payloadJson: String, val status: SyncStatus, val lastError: String?)
 
 @Dao
 internal interface JobDao {
@@ -78,12 +80,34 @@ internal interface JobDao {
 
     @Query(
         """
-        SELECT captures.payloadJson, outbox.status
+        SELECT captures.payloadJson, outbox.status, outbox.lastError
         FROM captures JOIN outbox ON captures.id = outbox.captureId
         WHERE jobId = :jobId ORDER BY capturedAt, id
         """,
     )
     suspend fun captures(jobId: String): List<CapturePayload>
+
+    @Query("""
+        SELECT captures.payloadJson, outbox.status, outbox.lastError
+        FROM captures JOIN outbox ON captures.id = outbox.captureId
+        WHERE jobId = :jobId ORDER BY capturedAt, id
+    """)
+    fun observeCaptures(jobId: String): Flow<List<CapturePayload>>
+
+    @Query("SELECT * FROM captures WHERE id = :id")
+    suspend fun captureRow(id: String): CaptureRow?
+
+    @Query("SELECT * FROM outbox WHERE captureId = :id")
+    suspend fun outbox(id: String): OutboxRow?
+
+    @Update suspend fun updateOutbox(row: OutboxRow)
+
+    @Query("""
+        SELECT captures.payloadJson, outbox.status, outbox.lastError
+        FROM captures JOIN outbox ON captures.id = outbox.captureId
+        WHERE outbox.status != 'FAILED' ORDER BY capturedAt, id
+    """)
+    suspend fun recoverableCaptures(): List<CapturePayload>
 
     @Query("SELECT payloadJson FROM captures WHERE jobId = :jobId AND id = :captureId")
     suspend fun capturePayload(jobId: String, captureId: String): String?

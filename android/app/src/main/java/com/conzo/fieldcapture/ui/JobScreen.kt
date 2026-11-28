@@ -39,6 +39,7 @@ import com.conzo.fieldcapture.jobs.CaptureRecord
 import com.conzo.fieldcapture.jobs.EvidenceAvailability
 import com.conzo.fieldcapture.jobs.ExtractedField
 import com.conzo.fieldcapture.jobs.ProcessingStatus
+import com.conzo.fieldcapture.jobs.SyncStatus
 import com.conzo.fieldcapture.jobs.JobCommand
 import com.conzo.fieldcapture.jobs.JobRecord
 import com.conzo.fieldcapture.jobs.Observation
@@ -100,7 +101,7 @@ internal fun JobScreen(
                                 }
                             }
                             VoiceDiagnostics(voice, model.voice.models, model.voice::selectModel)
-                            Workspace(job, model, state.busy, state.extracting != null, state.message, export) { actions ->
+                            Workspace(job, model, state.busy, state.message, export) { actions ->
                                 CameraPanel(
                                     model, requestNearby, requestCamera, requestDat, registerDat, openSettings, actions,
                                 )
@@ -168,7 +169,6 @@ private fun Workspace(
     job: JobRecord,
     model: JobViewModel,
     busy: Boolean,
-    extracting: Boolean,
     message: String,
     export: (String) -> Unit,
     camera: @Composable (@Composable (Boolean) -> Unit) -> Unit,
@@ -192,6 +192,13 @@ private fun Workspace(
         TextButton({ addingNote = true }, enabled = !busy) { Text("Add note") }
         TextButton({ export(job.id) }, enabled = !busy) { Text("Export JSON") }
     }
+    if (!model.syncConfigured) Text("Synchronization backend is not configured.")
+    if (job.captures.isNotEmpty()) {
+        val counts = job.captures.groupingBy { it.sync }.eachCount()
+        Text("Sync · ${counts[SyncStatus.PENDING] ?: 0} pending · ${counts[SyncStatus.UPLOADING] ?: 0} syncing · " +
+            "${counts[SyncStatus.RECEIVED] ?: 0} synchronized · ${counts[SyncStatus.FAILED] ?: 0} failed",
+            style = MaterialTheme.typography.bodySmall)
+    }
 
     if (reviewing) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -208,7 +215,7 @@ private fun Workspace(
             }
         }
         job.captures.asReversed().forEach { capture ->
-            key(capture.id) { SavedCapture(capture, model, extracting) }
+            key(capture.id) { SavedCapture(capture, model, busy) }
         }
     } else {
         camera { fresh ->
@@ -295,7 +302,7 @@ private fun TitleDialog(title: String, initial: String, dismiss: () -> Unit, sav
 }
 
 @Composable
-private fun SavedCapture(capture: CaptureRecord, model: JobViewModel, extracting: Boolean) {
+private fun SavedCapture(capture: CaptureRecord, model: JobViewModel, busy: Boolean) {
     var showing by rememberSaveable { mutableStateOf(false) }
     val label = when (val observation = capture.observation) {
         is Observation.Nameplate -> "Nameplate"
@@ -307,6 +314,16 @@ private fun SavedCapture(capture: CaptureRecord, model: JobViewModel, extracting
     Text(capture.capturedAt, style = MaterialTheme.typography.bodySmall)
     val note = capture.observation as? Observation.Note
     if (note != null) Text(note.text)
+    Text(when (capture.sync) {
+        SyncStatus.PENDING -> "Upload pending"
+        SyncStatus.UPLOADING -> "Syncing upload"
+        SyncStatus.RECEIVED -> "Upload synchronized"
+        SyncStatus.FAILED -> "Upload failed"
+    })
+    capture.syncError?.let { Text(it.replace('_', ' '), style = MaterialTheme.typography.bodySmall) }
+    if (capture.sync == SyncStatus.FAILED && model.syncConfigured) {
+        TextButton({ model.retrySync(capture.id) }, enabled = !busy) { Text("Retry synchronization") }
+    }
     val status = when (capture.processing) {
         ProcessingStatus.PENDING -> "Extraction pending"
         ProcessingStatus.PROCESSING -> "Extraction processing"
@@ -332,14 +349,8 @@ private fun SavedCapture(capture: CaptureRecord, model: JobViewModel, extracting
         Text("Confidence scores are uncalibrated.", style = MaterialTheme.typography.bodySmall)
         fields.forEach { (name, field) -> ReviewField(name, field) }
     }
-    if (capture.processing != ProcessingStatus.COMPLETE && capture.processing != ProcessingStatus.NEEDS_REVIEW) {
-        TextButton({ model.extract(capture.id) }, enabled = !extracting && capture.evidence?.availability != EvidenceAvailability.MISSING) {
-            Text(when (capture.processing) {
-                ProcessingStatus.FAILED -> "Retry extraction"
-                ProcessingStatus.PROCESSING -> "Check or resume extraction"
-                else -> "Extract fields"
-            })
-        }
+    if (capture.sync == SyncStatus.RECEIVED && capture.processing == ProcessingStatus.FAILED && model.syncConfigured) {
+        TextButton({ model.retryExtraction(capture.id) }, enabled = !busy) { Text("Retry extraction") }
     }
     capture.evidence?.let { evidence ->
         if (evidence.availability == EvidenceAvailability.MISSING) Text("Saved image is missing.")

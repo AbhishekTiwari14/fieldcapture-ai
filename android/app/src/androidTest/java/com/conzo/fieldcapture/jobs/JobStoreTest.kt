@@ -9,6 +9,7 @@ import com.conzo.fieldcapture.wearable.CameraFrame
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -21,6 +22,54 @@ import org.junit.Before
 import org.junit.Test
 
 class JobStoreTest {
+    @Test
+    fun outboxRecoversExpiredLeaseAndAcknowledgementSurvivesReopen() = runBlocking {
+        val job = store.create("Outbox lease fixture")
+        val note = Observation.Note("Cabinet soft.", originalTranscript = "note cabinet soft")
+        val saved = store.saveNote(job.id, note)
+        val start = Instant.parse("2026-11-28T00:00:00Z")
+        val abandoned = checkNotNull(store.claimUpload(saved.id, start))
+        reopen()
+        assertEquals(listOf(saved.id), store.recoverableCaptureIds())
+        assertNull(store.claimUpload(saved.id, start.plusSeconds(89)))
+        val current = checkNotNull(store.claimUpload(saved.id, start.plusSeconds(90)))
+        store.finishUpload(saved.id, abandoned)
+        assertEquals(SyncStatus.UPLOADING, store.syncEntry(saved.id)?.outbox?.status)
+        store.finishUpload(saved.id, current)
+        store.updateExtraction(job.id, saved.id) {
+            it.copy(processing = ProcessingStatus.FAILED, extractionError = "provider_not_configured")
+        }
+        reopen()
+        val restored = checkNotNull(store.load(job.id)).captures.single()
+        assertEquals(SyncStatus.RECEIVED, restored.sync)
+        assertEquals(ProcessingStatus.FAILED, restored.processing)
+        assertEquals(note, restored.observation)
+        assertEquals(JobSync(1, 0), store.load(job.id)?.sync)
+        assertTrue(store.recoverableCaptureIds().isEmpty())
+        assertFalse(store.resetFailedUpload(saved.id))
+    }
+
+    @Test
+    fun transientFailuresAreBoundedAndManualRetryKeepsTheSameEvidence() = runBlocking {
+        val job = store.create("Outbox retry fixture")
+        val image = store.saveImage(job.id, Observation.Nameplate(), fixtureFrame(), timestamp(), ImageSource.MOCK)
+        repeat(MAX_SYNC_FAILURES) { attempt ->
+            val lease = checkNotNull(store.claimUpload(image.id, Instant.now()))
+            assertEquals(attempt + 1 < MAX_SYNC_FAILURES, store.finishUpload(image.id, lease, SyncFailure("http_503", true)))
+        }
+        reopen()
+        assertEquals(SyncStatus.FAILED, store.syncEntry(image.id)?.outbox?.status)
+        assertTrue(store.resetFailedUpload(image.id))
+        val recovered = checkNotNull(store.syncEntry(image.id))
+        assertEquals(0, recovered.outbox.attempts)
+        assertEquals(SyncStatus.PENDING, recovered.outbox.status)
+        assertEquals(image.evidence, recovered.capture.evidence)
+        assertNotNull(store.preview(checkNotNull(image.evidence)))
+        val lease = checkNotNull(store.claimUpload(image.id, Instant.now()))
+        assertFalse(store.finishUpload(image.id, lease, SyncFailure("http_409", false)))
+        assertEquals(SyncStatus.FAILED, store.syncEntry(image.id)?.outbox?.status)
+    }
+
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val fixtureId = UUID.randomUUID().toString()
     private val databaseName = "test-$fixtureId.db"

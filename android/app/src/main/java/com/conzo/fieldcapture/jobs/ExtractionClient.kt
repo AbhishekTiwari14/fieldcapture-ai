@@ -39,6 +39,7 @@ internal data class ExtractionResult(
     val processing: ProcessingStatus,
     val extraction: ExtractionDetails? = null,
     val error: String? = null,
+    val retryable: Boolean = false,
 ) {
     fun applyTo(capture: CaptureRecord): CaptureRecord {
         require(captureId == capture.id)
@@ -80,10 +81,9 @@ internal class ExtractionClient(private val backendUrl: String) {
         emptyList()
     }
 
-    suspend fun process(jobId: String, capture: CaptureRecord, png: ByteArray?): ExtractionResult =
+    suspend fun upload(jobId: String, capture: CaptureRecord, png: ByteArray?): ExtractionResult =
         withContext(Dispatchers.IO) {
-            if (backendUrl.isBlank()) throw IOException("Extraction backend is not configured.")
-            val url = "${backendUrl.trimEnd('/')}/v1/jobs/$jobId/captures/${capture.id}"
+            val url = captureUrl(jobId, capture.id)
             val request = buildJsonObject {
                 put("schema_version", JOB_SCHEMA_VERSION)
                 put("captured_at", capture.capturedAt)
@@ -106,10 +106,14 @@ internal class ExtractionClient(private val backendUrl: String) {
             }
             val accepted = send(url, "PUT", request.toString())
             require(accepted.captureId == capture.id)
-            if (accepted.processing == ProcessingStatus.COMPLETE || accepted.processing == ProcessingStatus.NEEDS_REVIEW) {
-                accepted
-            } else send("$url/extract", "POST")
+            accepted
         }
+
+    suspend fun requestExtraction(jobId: String, captureId: String): ExtractionResult =
+        withContext(Dispatchers.IO) { send("${captureUrl(jobId, captureId)}/extract", "POST") }
+
+    private fun captureUrl(jobId: String, captureId: String) =
+        "${backendUrl.trimEnd('/')}/v1/jobs/$jobId/captures/$captureId"
 
     private fun send(url: String, method: String, body: String? = null): ExtractionResult {
         val connection = URI.create(url).toURL().openConnection() as HttpURLConnection

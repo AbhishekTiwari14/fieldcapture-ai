@@ -17,6 +17,7 @@ import java.time.Instant
 import java.time.format.DateTimeFormatterBuilder
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -27,6 +28,7 @@ internal fun timestamp(instant: Instant = Instant.now()): String = timestampForm
 internal class JobStore(
     private val database: JobDatabase,
     private val evidenceDir: File,
+    private val scheduleSync: (String) -> Unit = {},
 ) {
     private val dao = database.jobs()
     private val mutex = Mutex()
@@ -126,6 +128,59 @@ internal class JobStore(
         jobJson.encodeToString(record)
     }
 
+    fun observeCaptureChanges(jobId: String) = dao.observeCaptures(jobId).map { Unit }
+
+    suspend fun syncEntry(captureId: String): SyncEntry? = access {
+        val row = dao.captureRow(captureId) ?: return@access null
+        val outbox = dao.outbox(captureId) ?: return@access null
+        SyncEntry(row.jobId, jobJson.decodeFromString<CaptureRecord>(row.payloadJson), outbox)
+    }
+
+    suspend fun recoverableCaptureIds(): List<String> = access {
+        dao.recoverableCaptures().mapNotNull { row ->
+            val capture = jobJson.decodeFromString<CaptureRecord>(row.payloadJson)
+            capture.id.takeIf { row.status != SyncStatus.RECEIVED || capture.processing.isQueuedForExtraction() }
+        }
+    }
+
+    suspend fun claimUpload(captureId: String, now: Instant): String? = access {
+        val row = dao.outbox(captureId) ?: return@access null
+        if (row.status != SyncStatus.PENDING &&
+            (row.status != SyncStatus.UPLOADING || row.leaseExpiresAt?.let { Instant.parse(it) > now } == true)
+        ) return@access null
+        val lease = timestamp(now.plusSeconds(90))
+        dao.updateOutbox(row.copy(status = SyncStatus.UPLOADING, leaseExpiresAt = lease, lastError = null))
+        lease
+    }
+
+    suspend fun finishUpload(captureId: String, lease: String, failure: SyncFailure? = null): Boolean = access {
+        val row = dao.outbox(captureId) ?: return@access false
+        if (row.status != SyncStatus.UPLOADING || row.leaseExpiresAt != lease) return@access false
+        if (failure == null) {
+            dao.updateOutbox(row.copy(status = SyncStatus.RECEIVED, leaseExpiresAt = null, lastError = null))
+            return@access false
+        }
+        val attempts = row.attempts + 1
+        val retry = failure.retryable && attempts < MAX_SYNC_FAILURES
+        dao.updateOutbox(row.copy(status = if (retry) SyncStatus.PENDING else SyncStatus.FAILED,
+            attempts = attempts, leaseExpiresAt = null, lastError = failure.code))
+        retry
+    }
+
+    suspend fun releaseUpload(captureId: String, lease: String) = access {
+        val row = dao.outbox(captureId) ?: return@access
+        if (row.status == SyncStatus.UPLOADING && row.leaseExpiresAt == lease) {
+            dao.updateOutbox(row.copy(status = SyncStatus.PENDING, leaseExpiresAt = null))
+        }
+    }
+
+    suspend fun resetFailedUpload(captureId: String): Boolean = access {
+        val row = dao.outbox(captureId) ?: return@access false
+        if (row.status != SyncStatus.FAILED) return@access false
+        dao.updateOutbox(OutboxRow(captureId))
+        true
+    }
+
     private suspend fun readJob(id: String): JobRecord? = database.withTransaction {
         val job = dao.job(id) ?: return@withTransaction null
         val captures = dao.captures(id).map { row ->
@@ -134,7 +189,7 @@ internal class JobStore(
                 if (isAvailable(imageFile(it.path), it)) it
                 else it.copy(availability = EvidenceAvailability.MISSING)
             }
-            capture.copy(evidence = evidence, sync = row.status)
+            capture.copy(evidence = evidence, sync = row.status, syncError = row.lastError)
         }
         JobRecord(
             job.schemaVersion, job.id, job.title, job.createdAt, job.updatedAt, captures,
@@ -151,6 +206,12 @@ internal class JobStore(
             )
             dao.enqueue(OutboxRow(capture.id))
             dao.touch(jobId, timestamp())
+        }
+        try {
+            scheduleSync(capture.id)
+        } catch (failure: Exception) {
+            // Room is already committed. The startup and periodic scans recover this handoff.
+            android.util.Log.w("FieldCaptureSync", "Could not enqueue accepted capture", failure)
         }
         return capture
     }
@@ -232,9 +293,10 @@ internal class JobStore(
     companion object {
         private val evidenceFileName = Regex("[0-9a-f-]{36}\\.png(\\.tmp)?")
 
-        fun open(context: Context) = JobStore(
+        fun open(context: Context, scheduleSync: (String) -> Unit) = JobStore(
             Room.databaseBuilder(context, JobDatabase::class.java, "fieldcapture-jobs.db").build(),
             File(context.filesDir, "evidence"),
+            scheduleSync,
         )
     }
 }

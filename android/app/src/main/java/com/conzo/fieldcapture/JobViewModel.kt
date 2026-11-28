@@ -10,8 +10,6 @@ import androidx.lifecycle.viewModelScope
 import com.conzo.fieldcapture.jobs.CaptureRecord
 import com.conzo.fieldcapture.jobs.CommandOutcome
 import com.conzo.fieldcapture.jobs.DatImageCapture
-import com.conzo.fieldcapture.jobs.ExtractionClient
-import com.conzo.fieldcapture.jobs.ExtractionHttpException
 import com.conzo.fieldcapture.jobs.ImageSource
 import com.conzo.fieldcapture.jobs.JobCommand
 import com.conzo.fieldcapture.jobs.JobCommandExecutor
@@ -19,6 +17,7 @@ import com.conzo.fieldcapture.jobs.JobRecord
 import com.conzo.fieldcapture.jobs.JobSummary
 import com.conzo.fieldcapture.jobs.Observation
 import com.conzo.fieldcapture.jobs.ProcessingStatus
+import com.conzo.fieldcapture.jobs.SyncStatus
 import com.conzo.fieldcapture.voice.VoiceWalkthrough
 import com.conzo.fieldcapture.wearable.DatCamera
 import com.conzo.fieldcapture.wearable.MockControls
@@ -30,6 +29,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,7 +41,6 @@ internal data class JobUiState(
     val active: JobRecord? = null,
     val busy: Boolean = false,
     val message: String = "",
-    val extracting: String? = null,
 )
 
 internal class JobViewModel(
@@ -49,7 +50,7 @@ internal class JobViewModel(
     private val app = application as FieldCaptureApplication
     private val store = app.jobs
     private val resolver = application.contentResolver
-    private val extraction = ExtractionClient(BuildConfig.EXTRACTION_URL)
+    val syncConfigured get() = app.sync.isConfigured
     val dat = DatCamera(app.datInitialization)
     val mock = if (BuildConfig.DEBUG) MockControls(application, dat) else null
 
@@ -69,7 +70,24 @@ internal class JobViewModel(
         submitCommand(jobId, command).await()
     }
 
-    init { refresh() }
+    init {
+        refresh()
+        viewModelScope.launch {
+            state.map { it.active?.id }.distinctUntilChanged().collectLatest { id ->
+                if (id == null) return@collectLatest
+                store.observeCaptureChanges(id).collect {
+                    try {
+                        val updated = store.load(id) ?: return@collect
+                        _state.update { if (it.active?.id == id) it.copy(active = updated) else it }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.w("FieldCaptureJobs", "Could not refresh synchronized captures", failure)
+                    }
+                }
+            }
+        }
+    }
 
     fun refresh() = runAction("Could not load jobs.") { reload() }
 
@@ -155,59 +173,21 @@ internal class JobViewModel(
         null
     }
 
-    fun extract(captureId: String) {
-        val job = _state.value.active ?: return
-        if (_state.value.extracting != null || job.captures.none { it.id == captureId }) return
-        _state.update { it.copy(extracting = captureId) }
-        viewModelScope.launch {
-            var lines: List<String>? = null
-            try {
-                val capture = store.updateExtraction(job.id, captureId) {
-                    it.copy(processing = ProcessingStatus.PROCESSING, extractionError = null)
-                } ?: return@launch
-                refreshExtractionJob(job.id)
-                val png = capture.evidence?.let { store.imageForExtraction(it) }
-                val ocrLines = if (capture.observation is Observation.Nameplate && png != null && capture.ocrLines.isEmpty()) {
-                    extraction.readOcr(png)
-                } else capture.ocrLines
-                lines = ocrLines
-                val result = extraction.process(job.id, capture.copy(ocrLines = ocrLines), png)
-                store.updateExtraction(job.id, captureId) { result.applyTo(it).copy(ocrLines = ocrLines) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                val code = when (failure) {
-                    is ExtractionHttpException -> "http_${failure.status}"
-                    is IOException -> "backend_or_evidence_unavailable"
-                    else -> "invalid_extraction_result"
-                }
-                Log.w("FieldCaptureJobs", "Extraction failed ($code)")
-                try {
-                    store.updateExtraction(job.id, captureId) {
-                        it.copy(processing = ProcessingStatus.FAILED, extractionError = code, ocrLines = lines ?: it.ocrLines)
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    if (_state.value.active?.id == job.id) showMessage("Could not update extraction status. Try again.")
-                }
-            } finally {
-                try {
-                    refreshExtractionJob(job.id)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    if (_state.value.active?.id == job.id) showMessage("Could not refresh extraction status. Reopen the job.")
-                } finally {
-                    _state.update { it.copy(extracting = null) }
-                }
-            }
-        }
+    fun retrySync(captureId: String) = withActiveJob("Could not retry synchronization.") { jobId ->
+        val entry = store.syncEntry(captureId)
+        if (entry?.jobId != jobId) return@withActiveJob
+        if (store.resetFailedUpload(captureId)) app.sync.enqueue(captureId, manual = true)
     }
 
-    private suspend fun refreshExtractionJob(jobId: String) {
-        val updated = store.load(jobId) ?: return
-        _state.update { if (it.active?.id == jobId) it.copy(active = updated) else it }
+    fun retryExtraction(captureId: String) = withActiveJob("Could not retry extraction.") { jobId ->
+        val entry = store.syncEntry(captureId)
+        if (entry?.jobId != jobId || entry.outbox.status != SyncStatus.RECEIVED ||
+            entry.capture.processing != ProcessingStatus.FAILED
+        ) return@withActiveJob
+        store.updateExtraction(jobId, captureId) {
+            it.copy(processing = ProcessingStatus.PENDING, extractionError = null, extractionAttempts = 0)
+        }
+        app.sync.enqueue(captureId, manual = true)
     }
 
     fun prepareExport(id: String) {
@@ -260,7 +240,6 @@ internal class JobViewModel(
     }
 
     override fun onCleared() {
-        extraction.close()
         voice.close()
         imageCapture.close()
         try {

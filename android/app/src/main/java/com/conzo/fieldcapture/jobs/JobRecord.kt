@@ -55,6 +55,10 @@ internal data class CaptureRecord(
     val extraction: ExtractionDetails? = null,
     @SerialName("extraction_error") val extractionError: String? = null,
     @SerialName("ocr_lines") val ocrLines: List<String> = emptyList(),
+    @SerialName("sync_error") val syncError: String? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("extraction_attempts") val extractionAttempts: Int = 0,
 )
 
 @Serializable
