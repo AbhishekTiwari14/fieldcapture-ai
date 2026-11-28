@@ -19,6 +19,10 @@ internal data class JobSummary(
     val title: String,
     val createdAt: String,
     val updatedAt: String,
+    val observationCount: Int = 0,
+    val pendingCount: Int = 0,
+    val uploadingCount: Int = 0,
+    val failedCount: Int = 0,
 )
 
 @Serializable

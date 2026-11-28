@@ -30,12 +30,15 @@ class Provider(Protocol):
 
 
 class GeminiProvider:
-    def __init__(self, key: str, model: str, *, client: httpx.Client | None = None):
+    def __init__(self, key: str, model: str, *, client: httpx.Client | None = None, max_attempts: int = 2):
         if not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
             raise ValueError("Invalid Gemini model ID")
         self.key = key
         self.model = model
         self.client = client
+        if max_attempts not in (1, 2):
+            raise ValueError("Gemini attempts must be one or two")
+        self.max_attempts = max_attempts
 
     def generate(self, capture: CaptureInput, prompt: str, schema: type[BaseModel]) -> ModelResult:
         # Keep instructions separate from untrusted text found in the evidence.
@@ -59,7 +62,7 @@ class GeminiProvider:
         started = time.monotonic()
         client = self.client or httpx.Client(timeout=httpx.Timeout(12, connect=4))
         try:
-            for attempt in (1, 2):
+            for attempt in range(1, self.max_attempts + 1):
                 try:
                     response = client.post(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
@@ -67,11 +70,11 @@ class GeminiProvider:
                     )
                 except httpx.TimeoutException as exc:
                     failure = ProviderError("provider_timeout", True)
-                    if attempt == 2:
+                    if attempt == self.max_attempts:
                         raise failure from exc
                 except httpx.TransportError as exc:
                     failure = ProviderError("provider_unreachable", True)
-                    if attempt == 2:
+                    if attempt == self.max_attempts:
                         raise failure from exc
                 else:
                     if response.is_success:
@@ -84,7 +87,7 @@ class GeminiProvider:
                         raise ProviderError("provider_authorization")
                     if status == 404:
                         raise ProviderError("model_unavailable")
-                    if status < 500 or attempt == 2:
+                    if status < 500 or attempt == self.max_attempts:
                         raise ProviderError("provider_request_failed", status >= 500)
                 time.sleep(0.3)
         finally:

@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.conzo.fieldcapture.jobs.CaptureRecord
 import com.conzo.fieldcapture.jobs.CommandOutcome
 import com.conzo.fieldcapture.jobs.DatImageCapture
+import com.conzo.fieldcapture.jobs.EvaluationArchive
+import com.conzo.fieldcapture.jobs.EvaluationSplit
 import com.conzo.fieldcapture.jobs.ImageSource
 import com.conzo.fieldcapture.jobs.JobCommand
 import com.conzo.fieldcapture.jobs.JobCommandExecutor
@@ -29,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -41,6 +44,7 @@ internal data class JobUiState(
     val active: JobRecord? = null,
     val busy: Boolean = false,
     val message: String = "",
+    val evaluationSplit: EvaluationSplit? = null,
 )
 
 internal class JobViewModel(
@@ -57,11 +61,12 @@ internal class JobViewModel(
     private val _state = MutableStateFlow(JobUiState())
     val state = _state.asStateFlow()
     private val imageCapture = DatImageCapture(dat, store,
-        File(application.filesDir, "quality-rejections").takeIf { BuildConfig.DEBUG })
+        File(application.filesDir, "quality-rejections").takeIf { BuildConfig.DEBUG },
+        EvaluationArchive(File(application.filesDir, "evaluation")).takeIf { BuildConfig.DEBUG })
     private val commands = JobCommandExecutor(
         captureImage = { id, observation ->
             val source = if (mock?.state?.value?.enabled == true) ImageSource.MOCK else ImageSource.DAT
-            imageCapture.capture(id, observation, source)
+            imageCapture.capture(id, observation, source, _state.value.evaluationSplit)
         },
         saveNote = { id, note -> store.saveNote(id, note) },
         reportFailure = { Log.w("FieldCaptureJobs", "Command save failed (${it.javaClass.simpleName})") },
@@ -72,6 +77,10 @@ internal class JobViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            store.observeJobs().catch { Log.w("FieldCaptureJobs", "Could not observe job summaries", it) }
+                .collect { summaries -> _state.update { it.copy(jobs = summaries) } }
+        }
         viewModelScope.launch {
             state.map { it.active?.id }.distinctUntilChanged().collectLatest { id ->
                 if (id == null) return@collectLatest
@@ -106,7 +115,7 @@ internal class JobViewModel(
         voice.clearDiagnostics()
         dat.stop()
         saved.remove<String>("activeJob")
-        _state.update { it.copy(active = null) }
+        _state.update { it.copy(active = null, evaluationSplit = null) }
         reload()
     }
 
@@ -121,12 +130,16 @@ internal class JobViewModel(
         voice.clearDiagnostics()
         dat.stop()
         saved.remove<String>("activeJob")
-        _state.update { it.copy(active = null) }
+        _state.update { it.copy(active = null, evaluationSplit = null) }
         reload("Job deleted.")
     }
 
     fun startVoice() {
         _state.value.active?.id?.let(voice::start)
+    }
+
+    fun setEvaluationSplit(split: EvaluationSplit?) {
+        if (BuildConfig.DEBUG) _state.update { if (it.busy) it else it.copy(evaluationSplit = split, message = "") }
     }
 
     fun submit(command: JobCommand) {
@@ -144,6 +157,10 @@ internal class JobViewModel(
         viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
             if (_state.value.active?.id != jobId) return@async CommandOutcome.NO_JOB
             if (_state.value.busy) return@async CommandOutcome.BUSY
+            if (_state.value.evaluationSplit != null && command is JobCommand.AddNote) {
+                showMessage(CommandOutcome.EVALUATION_IMAGES_ONLY.message)
+                return@async CommandOutcome.EVALUATION_IMAGES_ONLY
+            }
             _state.update { it.copy(busy = true, message = "") }
             try {
                 val outcome = commands.execute(jobId, command)
@@ -165,8 +182,8 @@ internal class JobViewModel(
             }
         }
 
-    suspend fun preview(capture: CaptureRecord): Bitmap? = try {
-        capture.evidence?.let { store.preview(it) }
+    suspend fun preview(capture: CaptureRecord, thumbnail: Boolean = false): Bitmap? = try {
+        capture.evidence?.let { store.preview(it, thumbnail) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

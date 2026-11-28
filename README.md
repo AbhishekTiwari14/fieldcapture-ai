@@ -3,16 +3,24 @@ Hands-free field inspection prototype for Meta AI glasses using DAT 1.0.x and Mo
 
 **Status.** The Android app saves quality-checked DAT images and notes locally. WorkManager delivers saved observations to a configured FastAPI backend when connectivity is available. Review and job JSON show upload state, extraction results and draft estimates. [Verification results](docs/PROGRESS.md)
 
-## Developer start
-Open `android/` in Android Studio with JDK 17 and Android SDK 36. From that directory, download the model once and build with PowerShell. Gradle checks the archive SHA-256 and packages it in the APK, so the phone can install the speech model on first use while offline.
+## Reviewer quick start
+
+**The target is under 10 minutes with prerequisites installed.** Use Windows PowerShell, JDK 17, Android SDK Platform 36, Build Tools 35.0.0, platform-tools on PATH, Python 3.12, and a USB-authorized Android 12 or newer phone. Android Studio can install the SDK components and accept their licenses. A cached Android verification build took 58.7 seconds, and a fresh Python environment installed from cached packages in 6.2 seconds. The full clean-checkout time, including first downloads, remains unmeasured. [Setup audit](docs/SUBMISSION_CHECKLIST.md#repository-and-setup-audit)
+
+Clone the GitHub URL from the submission invitation and open PowerShell in the checkout. Set `JAVA_HOME` and `ANDROID_HOME` to your installed paths. Use the debug build for the MockDeviceKit controls. The DAT 1.0.1 dependencies resolve from Maven Central and require no download token. The Vosk model is required even on devices with Android on-device recognition. Gradle verifies its archive hash.
 
 ```powershell
+Set-Location android
 curl.exe --fail --location --output app/src/main/assets/vosk-model-small-en-us-0.15.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+if ($LASTEXITCODE -ne 0) { throw "Vosk download failed" }
+.\gradlew.bat :app:assembleDebug
+if ($LASTEXITCODE -ne 0) { throw "Android build failed" }
+adb devices -l
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+Set-Location ..
 ```
 
-Run the storage integration tests on a connected Android phone with `gradlew.bat :app:connectedDebugAndroidTest`. [Phone verification](docs/PROGRESS.md), [Pinned Meta sample](https://github.com/meta/meta-wearables-dat-android/tree/f4371bc9f90249d51eb07d7f8a61e8d829294f16/samples/CameraAccess)
+Open the app and follow **Manual inspection** below to confirm an advancing DAT preview. Follow **Extraction and draft estimates** for the local backend and optional Gemini setup. Run `cd android; .\gradlew.bat :app:testDebugUnitTest :app:connectedDebugAndroidTest` for Android tests. [Phone verification](docs/PROGRESS.md) · [Pinned Meta sample](https://github.com/meta/meta-wearables-dat-android/tree/f4371bc9f90249d51eb07d7f8a61e8d829294f16/samples/CameraAccess)
 
 For an optional same-phone English model comparison, download the candidate into the debug assets before building. The regular build requires only the US English model. Each **Voice diagnostics** entry identifies the model that produced it.
 
@@ -24,14 +32,14 @@ curl.exe --fail --location --output app/src/debug/assets/vosk-model-small-en-in-
 
 ## Manual inspection
 
-1. Open FieldCapture and choose **Create job**. In the job workspace, allow Nearby devices, then choose **Enable mock**, **Register**, **Pair mock glasses** and **Power on**.
-2. Allow phone camera access and choose **Use rear camera**. Choose **Grant next DAT request**, tap **Request DAT camera**, then tap **Start**. Once the live preview shows fresh frames, use **Capture nameplate** or **Capture damage**. Enter the room and surface for damage. **Add note** also works with the camera stopped.
-3. Use **Review** to inspect saved records and open each saved image. Review also provides job rename and delete actions. After restarting the app, reopen the job from **All jobs**.
-4. Choose **Export JSON** and save the document through Android’s file picker. Schema 1.0 includes capture IDs, capture times, image dimensions and checksums, and app-relative evidence paths. PNGs remain in private storage. Use **Review** to open them. Pending extraction fields are null, image quality reads `NOT_ASSESSED`, and draft items are empty.
+1. Open FieldCapture and choose **New job**. In **Live camera**, tap **Camera setup** beneath the preview, then open **MockDeviceKit**. Allow Nearby devices if prompted, enable the mock, then choose **Register**, **Pair mock glasses** and **Power on**.
+2. Allow phone camera access and choose **Use rear camera**. Choose **Grant next DAT request**, then **Request DAT camera**. Return to the preview and tap **Start camera**. Once frames are live, use **Nameplate** or **Damage** under **Manual capture**. Enter the room and surface for damage. **Add note** also works with the camera stopped.
+3. Use the **Review** tab to inspect saved records. Tap a thumbnail for the original photo or expand **Extracted fields**. Rename and delete are under **Job actions**. After restarting the app, reopen the job from **All jobs**.
+4. Choose **Export JSON** and save the document through Android’s file picker. Schema 1.0 includes capture IDs, quality checks, image checksums and app-relative evidence paths. PNGs remain in private storage. Use **Review** to open them. Extracted fields and evidence-linked draft items appear as processing completes. [Export three walkthrough records](docs/WALKTHROUGH_RECORDS.md)
 
 ## Hands-free inspection
 
-Set up the job and DAT preview as above. Tap **Start voice**, allow microphone access and wait for **Listening for a command**. Speak each command as one utterance and wait for the spoken result before the next command. Use **Stop voice** when the walkthrough ends.
+Set up the job and DAT preview as above. Tap **Start voice**, allow microphone access and wait for **Listening**. Speak each command as one utterance and wait for the spoken result before the next command. Use **Stop voice** when the walkthrough ends.
 
 | Say | Saved observation |
 | --- | --- |
@@ -43,7 +51,7 @@ Common room and surface names such as `kitchen` and `north wall` work without a 
 
 The app reads spoken notes back before saving. Say “save note” to accept the wording, “repeat note” to open an unrestricted dictation turn, or “cancel” to discard the draft. You can also start with “note” and dictate after the prompt. A new recognized command clears an unsaved draft. Confirmed notes retain the recognizer’s original final transcript in `original_transcript` in job JSON.
 
-Open **Voice diagnostics** to see the selected and active provider, the native language or Vosk mic format and route, partial and final transcripts, parser decisions and feedback. A Vosk grammar suggestion needs a matching command word in the open transcript. Proposed captures require a separate “confirm” or the specific phrase in the readback. The microphone turn advances when a new turn is ready. Rejected transcripts stay in memory for the open job and clear when you leave it. [Offline walkthrough](docs/PROGRESS.md#phase-3-finalization)
+Open **Live camera → Inspection tools → Voice diagnostics** to see the selected and active provider, the native language or Vosk mic format and route, partial and final transcripts, parser decisions and feedback. A Vosk grammar suggestion needs a matching command word in the open transcript. Proposed captures require a separate “confirm” or the specific phrase in the readback. The microphone turn advances when a new turn is ready. Rejected transcripts stay in memory for the open job and clear when you leave it. [Offline walkthrough](docs/PROGRESS.md#phase-3-finalization)
 
 **Automatic** is the default. It uses Android on-device recognition when the device exposes the service and Android 13 or newer confirms an installed offline English model. Install the speech recognition language pack while connected if your phone provides that option. The tested Android 16 phone already had `en-GB`. If Android cannot verify an installed English model or native startup still fails after a retry, the app opens bundled **US English** Vosk and shows the reason in diagnostics. The app requests only Android’s on-device service.
 
@@ -63,7 +71,7 @@ From the project root on Windows, with Python 3.12 installed:
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.venv\Scripts\python.exe -m pip install -r backend/requirements.txt -c backend/constraints-py312.txt
 .venv\Scripts\python.exe -m uvicorn backend.app.main:from_env --factory --host 127.0.0.1 --port 8000
 ```
 
@@ -73,23 +81,50 @@ For USB debugging, run `adb reverse tcp:8000 tcp:8000` while Android has a netwo
 
 The local contract uses `PUT /v1/jobs/{job_id}/captures/{capture_id}` to durably accept the original payload, `POST …/extract` for independent extraction, and `GET` on the capture URL to read the current result. A replay with the same original evidence is idempotent. Reusing a capture ID for a different original returns HTTP 409. The debug APK permits HTTP only to loopback. Keep the development API bound to localhost. Enable cloud inference only for evidence approved for the configured provider.
 
-## Intended architecture
+## Architecture
+
 ```mermaid
 flowchart TD
     M[MockDeviceKit via Meta DAT] --> A[Android capture coordinator]
     V[Offline speech + parser] --> A
     A --> Q[On-device quality gate + OCR]
+    A -->|Confirmed note| L[Room + private evidence files]
     Q -->|Retake| T[Spoken feedback]
     Q -->|Accept| L[Room + private evidence files]
+    Q -->|Opt-in evaluation| EV[Private development or held-out frames]
+    L -->|Durable local save| T
     L --> W[Persistent sync worker]
     W --> B[FastAPI + durable ingestion]
+    B -->|Durable upload acknowledgement| L
     B --> E[Vision / text extraction + validation]
     E --> R[Deterministic estimate rules]
-    R --> J[Reviewable job JSON]
+    R --> L
+    L --> J[Review and job JSON]
 ```
 
-## Reviewer setup and deliverables (pending)
-Replace this section with tested commands and measured clean-checkout setup time, APK if available, demo link (≤5 minutes), evaluation report with dataset, one-page research memo, three actual job records, AI tool disclosure, limitations and two-week roadmap. No unverified performance claims.
+## Technology and AI tools
 
-## Scope
-Local-first Android and Python prototype; no Play Store publication required. Hosted API optional after core passes. See [technology choices](docs/TECH_STACK.md) and [decision log](docs/DECISIONS.md).
+- Kotlin and Compose run the verified DAT 1.0.1 handset mock. Room and WorkManager separate local acceptance, durable upload and extraction.
+- Android on-device recognition with bundled Vosk fallback keeps commands offline. Bundled ML Kit supplies label OCR. FastAPI and SQLite keep the prototype backend local. Gemini 3.5 Flash-Lite supplies structured suggestions, and local rules map supported observations to 12 draft codes. [Technology decisions](docs/TECH_STACK.md) · [Decision log](docs/DECISIONS.md)
+- OpenAI Codex assisted with implementation, regression tests, device checks, scripts and this documentation. The developer supplied the genuine scenes, spoken trials and manual observations. Gemini generated extraction outputs. Ground-truth labeling and the final recording require human verification.
+
+## Measured usage and limitations
+
+- Gemini 3.5 Flash-Lite completed three archived DAT images in 1.54–3.31 seconds each (3,627 input and 350 output tokens total). The three calls cost an estimated **$0 on the confirmed free tier**, or **$0.00196** at published standard paid rates. These are development-image costs. Whole-job cost and final accuracy remain unmeasured. Offline speech and OCR carry no per-call provider charge. [Measured run](docs/PROGRESS.md#phase-5-live-verification--28-november-2026-ist) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)
+- Verified hardware is one Android 16 phone with MockDeviceKit. Physical glasses optics, microphone behavior, battery and field link recovery are open. Android speech needs a compatible installed language pack or Vosk fallback. Vosk can mishear trade words and locations.
+- Nameplate OCR can disagree with vision, causing conservative abstention. Quality thresholds remain provisional. Images support visible conditions and qualitative extent. Measured area, repair scope, quantities and prices require separate evidence. Confidence is uncalibrated.
+- The debug backend is local-only and unauthenticated. WorkManager can be deferred by Android. Phone sync was verified with the reverse tunnel removed during the offline leg and restored for the online leg. [Recovery results](docs/PROGRESS.md#phase-6--durable-offline-synchronization)
+
+## Two more weeks
+
+- **Week 1:** Collect and freeze the held-out set, label readability independently, and retest close labels, low light and sync interruptions. Run the planned five-technician glasses pilot if equipment and consent are available.
+- **Week 2:** Fix the highest-impact measured failures, including any exact-text or recovery problems. Reassess confidence and retakes on untouched scenes. Verify a clean reviewer setup and retest production prerequisites for real glasses.
+
+## Submission materials
+
+- [One-page hardware memo](docs/HARDWARE_MEMO.md)
+- [Evaluation report structure](evaluation/REPORT.md) · [Collection and labeling](evaluation/COLLECTION.md)
+- [Demo recording plan](docs/DEMO_SCRIPT.md) · [Walkthrough exports](docs/WALKTHROUGH_RECORDS.md)
+- [Assignment audit and final checklist](docs/SUBMISSION_CHECKLIST.md) · [Progress and actual verification](docs/PROGRESS.md)
+
+Final evaluation results, the recorded demo and the three share-approved walkthrough bundles are pending.

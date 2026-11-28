@@ -12,6 +12,17 @@ import androidx.room.RoomDatabase
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+private const val JOB_SUMMARIES = """
+    SELECT jobs.id, jobs.title, jobs.createdAt, jobs.updatedAt,
+        COUNT(captures.id) AS observationCount,
+        SUM(CASE WHEN outbox.status = 'PENDING' THEN 1 ELSE 0 END) AS pendingCount,
+        SUM(CASE WHEN outbox.status = 'UPLOADING' THEN 1 ELSE 0 END) AS uploadingCount,
+        SUM(CASE WHEN outbox.status = 'FAILED' THEN 1 ELSE 0 END) AS failedCount
+    FROM jobs LEFT JOIN captures ON captures.jobId = jobs.id
+    LEFT JOIN outbox ON outbox.captureId = captures.id
+    GROUP BY jobs.id ORDER BY jobs.updatedAt DESC, jobs.id
+"""
+
 @Entity(tableName = "jobs")
 internal data class JobRow(
     @PrimaryKey val id: String,
@@ -63,8 +74,11 @@ internal interface JobDao {
     @Insert suspend fun insertCapture(capture: CaptureRow)
     @Insert suspend fun enqueue(item: OutboxRow)
 
-    @Query("SELECT * FROM jobs ORDER BY updatedAt DESC, id")
-    suspend fun jobs(): List<JobRow>
+    @Query(JOB_SUMMARIES)
+    suspend fun jobs(): List<JobSummary>
+
+    @Query(JOB_SUMMARIES)
+    fun observeJobs(): Flow<List<JobSummary>>
 
     @Query("SELECT * FROM jobs WHERE id = :id")
     suspend fun job(id: String): JobRow?

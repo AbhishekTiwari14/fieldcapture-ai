@@ -34,7 +34,9 @@ internal class JobStore(
     private val mutex = Mutex()
     private var reconciled = false
 
-    suspend fun list(): List<JobSummary> = access { dao.jobs().map(JobRow::summary) }
+    suspend fun list(): List<JobSummary> = access { dao.jobs() }
+
+    fun observeJobs() = dao.observeJobs()
 
     suspend fun create(title: String): JobSummary = access {
         val now = timestamp()
@@ -96,9 +98,14 @@ internal class JobStore(
         }
     }
 
-    suspend fun preview(evidence: ImageEvidence): Bitmap? = access {
+    suspend fun preview(evidence: ImageEvidence, thumbnail: Boolean = false): Bitmap? = access {
         val file = imageFile(evidence.path)
-        if (isAvailable(file, evidence)) BitmapFactory.decodeFile(file.path) else null
+        if (!isAvailable(file, evidence)) return@access null
+        val options = if (thumbnail) BitmapFactory.Options().apply {
+            val longestEdge = maxOf(evidence.width, evidence.height)
+            inSampleSize = Integer.highestOneBit((longestEdge / 240).coerceAtLeast(1))
+        } else null
+        BitmapFactory.decodeFile(file.path, options)
     }
 
     suspend fun imageForExtraction(evidence: ImageEvidence): ByteArray = access {

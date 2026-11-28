@@ -25,13 +25,17 @@ internal class DatImageCapture(
     private val dat: DatCamera,
     private val store: JobStore,
     private val rejectionDir: File?,
+    private val evaluationArchive: EvaluationArchive? = null,
     private val analyzer: AndroidImageQuality = AndroidImageQuality(),
 ) {
     private data class Candidate(val frame: CameraFrame, val assessment: QualityAssessment)
 
     fun close() = analyzer.close()
 
-    suspend fun capture(jobId: String, observation: Observation, source: ImageSource): CommandOutcome {
+    suspend fun capture(
+        jobId: String, observation: Observation, source: ImageSource, split: EvaluationSplit? = null,
+    ): CommandOutcome {
+        val started = SystemClock.elapsedRealtime()
         val kind = when (observation) {
             is Observation.Nameplate -> CaptureKind.NAMEPLATE
             is Observation.Damage -> CaptureKind.DAMAGE
@@ -62,6 +66,16 @@ internal class DatImageCapture(
         val age = (SystemClock.elapsedRealtime() - selected.frame.arrivedAtMs).coerceAtLeast(0)
         val capturedAt = timestamp(Instant.now().minusMillis(age))
         val report = selected.assessment.toCaptureQuality(kind)
+        if (split != null) {
+            val gateMs = SystemClock.elapsedRealtime() - started
+            val lines = if (kind == CaptureKind.NAMEPLATE && selected.assessment.accepted) {
+                analyzer.readOcrLines(selected.frame.bitmap)
+            } else emptyList()
+            val id = checkNotNull(evaluationArchive).save(split, selected.frame, source, capturedAt,
+                observation, report, gateMs, lines)
+            return if (selected.assessment.accepted) CommandOutcome.EVALUATION_SAVED
+            else CommandOutcome.retake("${selected.assessment.issues.first().guidance} Evaluation frame retained (${id.take(8)}).")
+        }
         if (!selected.assessment.accepted) {
             recordRejection(jobId, capturedAt, kind, source, selected.frame, report)
             return CommandOutcome.retake(selected.assessment.issues.first().guidance)

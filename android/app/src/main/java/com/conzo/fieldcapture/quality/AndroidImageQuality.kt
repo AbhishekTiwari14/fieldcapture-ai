@@ -42,4 +42,14 @@ internal class AndroidImageQuality(private val analyzer: ImageQualityAnalyzer = 
         return analyzer.nameplateFraming(base, boxes, ocrFailed = boxes == null)
     }
 
+    suspend fun readOcrLines(bitmap: Bitmap): List<String> = try {
+        withTimeoutOrNull(1_800) {
+            val input = withContext(Dispatchers.Default) { bitmap.reduce(960) }
+            recognizer.read(input).map { it.text.trim().take(300) }.filter(String::isNotBlank).take(64)
+        }.orEmpty()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        emptyList()
+    }
 }

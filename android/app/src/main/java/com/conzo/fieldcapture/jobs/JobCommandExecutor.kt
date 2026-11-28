@@ -5,6 +5,8 @@ import kotlinx.coroutines.CancellationException
 internal class CommandOutcome private constructor(val message: String, val isRetake: Boolean = false) {
     companion object {
         val IMAGE_SAVED = CommandOutcome("Image saved.")
+        val EVALUATION_SAVED = CommandOutcome("Evaluation frame saved.")
+        val EVALUATION_IMAGES_ONLY = CommandOutcome("Turn off evaluation mode to save a note.")
         val NOTE_SAVED = CommandOutcome("Note saved.")
         val CAMERA_UNAVAILABLE = CommandOutcome("Camera unavailable. Wait for a fresh view and try again.")
         val IMAGE_FAILED = CommandOutcome("Could not save the image. Check available storage and try again.")

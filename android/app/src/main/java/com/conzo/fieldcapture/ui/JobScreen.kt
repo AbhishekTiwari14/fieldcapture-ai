@@ -1,24 +1,32 @@
 package com.conzo.fieldcapture.ui
 
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,27 +34,30 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.conzo.fieldcapture.BuildConfig
+import com.conzo.fieldcapture.JobUiState
 import com.conzo.fieldcapture.JobViewModel
-import com.conzo.fieldcapture.jobs.CaptureRecord
-import com.conzo.fieldcapture.jobs.EvidenceAvailability
-import com.conzo.fieldcapture.jobs.ExtractedField
-import com.conzo.fieldcapture.jobs.ProcessingStatus
-import com.conzo.fieldcapture.jobs.SyncStatus
+import com.conzo.fieldcapture.jobs.EvaluationSplit
 import com.conzo.fieldcapture.jobs.JobCommand
 import com.conzo.fieldcapture.jobs.JobRecord
-import com.conzo.fieldcapture.jobs.Observation
+import com.conzo.fieldcapture.jobs.JobSummary
 import com.conzo.fieldcapture.voice.ParsedCommand
 import com.conzo.fieldcapture.voice.SpeechModel
-import com.conzo.fieldcapture.voice.VoiceUiState
 import com.conzo.fieldcapture.voice.VoiceStatus
+import com.conzo.fieldcapture.voice.VoiceUiState
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun JobScreen(
@@ -60,53 +71,32 @@ internal fun JobScreen(
     export: (String) -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
-    val voice by model.voice.state.collectAsStateWithLifecycle()
     val job = state.active
     var creating by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = job != null) { model.goToList() }
-    MaterialTheme {
-        Scaffold { padding ->
-            Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 12.dp)) {
-                if (job != null) TextButton(model::goToList, enabled = !state.busy) { Text("All jobs") }
-                Text(job?.title ?: "FieldCapture jobs", style = MaterialTheme.typography.headlineSmall)
-                if (state.busy) Text("Working…")
-                if (state.message.isNotEmpty()) Text(state.message)
 
-                key(job?.id) {
-                    Column(
-                        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (job == null) {
-                            Button({ creating = true }, enabled = !state.busy) { Text("Create job") }
-                            if (state.jobs.isEmpty() && !state.busy && state.message.isEmpty()) Text("No jobs yet.")
-                            if (state.message == "Could not load jobs.") TextButton(model::refresh) { Text("Retry load") }
-                            state.jobs.forEach { row ->
-                                OutlinedButton({ model.open(row.id) }, Modifier.fillMaxWidth(), enabled = !state.busy) {
-                                    Text(row.title)
-                                }
-                            }
-                        } else {
-                            Text(voice.message, modifier = Modifier.fillMaxWidth())
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                when {
-                                    !voice.requested -> OutlinedButton(startVoice) { Text("Start voice") }
-                                    voice.status == VoiceStatus.ERROR -> OutlinedButton(startVoice) {
-                                        Text(if (voice.micGranted) "Retry voice" else "Allow microphone")
-                                    }
-                                }
-                                if (voice.requested) TextButton(model.voice::stop) { Text("Stop voice") }
-                                if (voice.requested && !voice.micGranted) {
-                                    TextButton(openSettings) { Text("App settings") }
-                                }
-                            }
-                            VoiceDiagnostics(voice, model.voice.models, model.voice::selectModel)
-                            Workspace(job, model, state.busy, state.message, export) { actions ->
-                                CameraPanel(
-                                    model, requestNearby, requestCamera, requestDat, registerDat, openSettings, actions,
-                                )
-                            }
-                        }
+    FieldTheme {
+        Scaffold(topBar = {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("FieldCapture", color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge)
+                        Text(job?.title ?: "Jobs", style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+                    }
+                    if (job != null) TextButton(model::goToList, enabled = !state.busy) { Text("All jobs") }
+                }
+            }
+        }) { padding ->
+            val content = Modifier.padding(padding).fillMaxSize()
+            key(job?.id) {
+                if (job == null) {
+                    JobList(state, content, { creating = true }, model::open, model::refresh)
+                } else {
+                    Workspace(job, state, model, content, startVoice, openSettings, export) { status, mock ->
+                        CameraSetup(model, status, mock, requestNearby, requestCamera, requestDat, registerDat, openSettings)
                     }
                 }
             }
@@ -121,45 +111,38 @@ internal fun JobScreen(
 }
 
 @Composable
-private fun VoiceDiagnostics(voice: VoiceUiState, models: List<SpeechModel>, selectModel: (SpeechModel) -> Unit) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    TextButton({ expanded = !expanded }) {
-        Text(if (expanded) "Hide voice diagnostics" else "Voice diagnostics")
-    }
-    if (!expanded) return
-    if (models.size > 1) {
-        Text("Recognition selection: ${voice.selectedModel.label}")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            models.forEach { model ->
-                OutlinedButton({ selectModel(model) }, enabled = !voice.requested && voice.selectedModel != model) {
-                    Text(model.label)
+private fun JobList(
+    state: JobUiState, modifier: Modifier, create: () -> Unit, open: (String) -> Unit, retry: () -> Unit,
+) {
+    LazyColumn(modifier, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        item {
+            Button(create, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.busy) { Text("New job") }
+        }
+        if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (state.message.isNotBlank()) item {
+            Feedback(state.message)
+            if (state.message == "Could not load jobs.") TextButton(retry) { Text("Retry loading jobs") }
+        }
+        if (state.jobs.isEmpty() && !state.busy && state.message.isEmpty()) item {
+            EmptyPanel("No jobs yet", "Create a job to start an inspection.")
+        }
+        items(state.jobs, key = JobSummary::id) { job ->
+            OutlinedCard({ open(job.id) }, Modifier.fillMaxWidth(), enabled = !state.busy) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(job.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("${job.observationCount} ${if (job.observationCount == 1) "observation" else "observations"} · ${displayDate(job.updatedAt)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    when {
+                        job.failedCount > 0 -> StatusTag("${job.failedCount} upload ${if (job.failedCount == 1) "needs" else "need"} retry", Tone.ERROR)
+                        job.uploadingCount > 0 -> StatusTag("Uploading", Tone.ACTIVE)
+                        job.pendingCount > 0 -> StatusTag("${job.pendingCount} awaiting upload", Tone.WARNING)
+                        job.observationCount > 0 -> StatusTag("Up to date", Tone.ACTIVE)
+                        else -> StatusTag("Nothing to upload")
+                    }
                 }
             }
-        }
-    }
-    voice.activeModel?.let { Text("Recognition model: ${it.label}") }
-    if (voice.selectionMessage.isNotBlank()) Text(voice.selectionMessage)
-    Text("Microphone turn ${voice.listeningTurn}")
-    if (voice.audio.isNotBlank()) Text(voice.audio)
-    if (voice.partial.isNotBlank()) Text("Partial: ${voice.partial}")
-    if (voice.attempts.isEmpty()) Text("No final transcript yet.")
-    voice.attempts.forEach { attempt ->
-        val result = when (val parsed = attempt.parsed) {
-            ParsedCommand.Unrecognized -> "Unrecognized"
-            is ParsedCommand.Clarify -> "Clarification · ${parsed.prompt}"
-            is ParsedCommand.Ready -> when (val command = parsed.command) {
-                JobCommand.CaptureNameplate -> "Capture nameplate"
-                is JobCommand.CaptureDamage -> "Capture damage · ${command.room} · ${command.surface}"
-                is JobCommand.AddNote -> "Add note · ${command.text}"
-            }
-        }
-        HorizontalDivider()
-        Text("Turn ${attempt.turn} · ${attempt.model.label} · Final: ${attempt.transcript}")
-        attempt.listeningMs?.let { Text("Listening to final: $it ms") }
-        attempt.constrained?.let { Text("Grammar suggestion: $it") }
-        Text("Parser: $result")
-        attempt.playbackCompleted?.let { played ->
-            Text("Feedback ${if (played) "completed" else "failed"}: ${attempt.feedback}")
         }
     }
 }
@@ -167,11 +150,13 @@ private fun VoiceDiagnostics(voice: VoiceUiState, models: List<SpeechModel>, sel
 @Composable
 private fun Workspace(
     job: JobRecord,
+    state: JobUiState,
     model: JobViewModel,
-    busy: Boolean,
-    message: String,
+    modifier: Modifier,
+    startVoice: () -> Unit,
+    openSettings: () -> Unit,
     export: (String) -> Unit,
-    camera: @Composable (@Composable (Boolean) -> Unit) -> Unit,
+    cameraSetup: @Composable (com.conzo.fieldcapture.wearable.DatStatus, com.conzo.fieldcapture.wearable.MockStatus?) -> Unit,
 ) {
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -181,50 +166,24 @@ private fun Workspace(
     var room by rememberSaveable { mutableStateOf("") }
     var surface by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
+    val busy = state.busy
+    val message = state.message
+    BackHandler(enabled = reviewing) { reviewing = false }
 
     LaunchedEffect(message) {
         if (message == "Note saved.") note = ""
     }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (reviewing) OutlinedButton({ reviewing = false }) { Text("Live camera") }
-        else OutlinedButton({ reviewing = true }) { Text("Review (${job.captures.size})") }
-        TextButton({ addingNote = true }, enabled = !busy) { Text("Add note") }
-        TextButton({ export(job.id) }, enabled = !busy) { Text("Export JSON") }
-    }
-    if (!model.syncConfigured) Text("Synchronization backend is not configured.")
-    if (job.captures.isNotEmpty()) {
-        val counts = job.captures.groupingBy { it.sync }.eachCount()
-        Text("Sync · ${counts[SyncStatus.PENDING] ?: 0} pending · ${counts[SyncStatus.UPLOADING] ?: 0} syncing · " +
-            "${counts[SyncStatus.RECEIVED] ?: 0} synchronized · ${counts[SyncStatus.FAILED] ?: 0} failed",
-            style = MaterialTheme.typography.bodySmall)
-    }
-
-    if (reviewing) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton({ editing = true }, enabled = !busy) { Text("Rename job") }
-            TextButton({ deleting = true }, enabled = !busy) { Text("Delete job") }
+    Column(modifier) {
+        SecondaryTabRow(if (reviewing) 1 else 0) {
+            val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
+            Tab(!reviewing, { reviewing = false }, text = { Text("Live camera") }, unselectedContentColor = inactiveColor)
+            Tab(reviewing, { reviewing = true }, text = { Text("Review (${job.captures.size})") }, unselectedContentColor = inactiveColor)
         }
-        if (job.captures.isEmpty()) Text("No saved captures or notes.")
-        if (job.draftLineItems.isNotEmpty()) {
-            Text("Draft estimate", style = MaterialTheme.typography.titleMedium)
-            job.draftLineItems.forEach { item ->
-                Text("${item.code} · ${item.description ?: item.rationale}")
-                Text("Quantity unknown · ${item.unit} · ${item.captureIds.size} linked observation(s) · Review required",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        job.captures.asReversed().forEach { capture ->
-            key(capture.id) { SavedCapture(capture, model, busy) }
-        }
-    } else {
-        camera { fresh ->
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button({ model.submit(JobCommand.CaptureNameplate) }, enabled = fresh && !busy) {
-                    Text("Capture nameplate")
-                }
-                Button({ damage = true }, enabled = fresh && !busy) { Text("Capture damage") }
-            }
+        if (reviewing) {
+            CaptureReview(job, model, busy, message, { export(job.id) }, { editing = true }, { deleting = true })
+        } else {
+            LiveInspection(model, state, startVoice, openSettings, { damage = true }, { addingNote = true }, cameraSetup)
         }
     }
 
@@ -301,94 +260,174 @@ private fun TitleDialog(title: String, initial: String, dismiss: () -> Unit, sav
     )
 }
 
+
 @Composable
-private fun SavedCapture(capture: CaptureRecord, model: JobViewModel, busy: Boolean) {
-    var showing by rememberSaveable { mutableStateOf(false) }
-    val label = when (val observation = capture.observation) {
-        is Observation.Nameplate -> "Nameplate"
-        is Observation.Damage -> "Damage · ${observation.room} · ${observation.surface}"
-        is Observation.Note -> "Note"
-    }
-    HorizontalDivider()
-    Text(label, style = MaterialTheme.typography.titleMedium)
-    Text(capture.capturedAt, style = MaterialTheme.typography.bodySmall)
-    val note = capture.observation as? Observation.Note
-    if (note != null) Text(note.text)
-    Text(when (capture.sync) {
-        SyncStatus.PENDING -> "Upload pending"
-        SyncStatus.UPLOADING -> "Syncing upload"
-        SyncStatus.RECEIVED -> "Upload synchronized"
-        SyncStatus.FAILED -> "Upload failed"
-    })
-    capture.syncError?.let { Text(it.replace('_', ' '), style = MaterialTheme.typography.bodySmall) }
-    if (capture.sync == SyncStatus.FAILED && model.syncConfigured) {
-        TextButton({ model.retrySync(capture.id) }, enabled = !busy) { Text("Retry synchronization") }
-    }
-    val status = when (capture.processing) {
-        ProcessingStatus.PENDING -> "Extraction pending"
-        ProcessingStatus.PROCESSING -> "Extraction processing"
-        ProcessingStatus.COMPLETE -> "Extraction completed"
-        ProcessingStatus.NEEDS_REVIEW -> "Extraction completed · Review required"
-        ProcessingStatus.FAILED -> "Extraction failed"
-    }
-    Text(status)
-    capture.extractionError?.let { Text(it.replace('_', ' '), style = MaterialTheme.typography.bodySmall) }
-    if (capture.extraction != null) {
-        val fields: List<Pair<String, ExtractedField<*>?>> = when (val observation = capture.observation) {
-            is Observation.Nameplate -> with(observation.fields) {
-                listOf("Make" to make, "Model" to this.model, "Serial number" to serialNumber, "Manufacture date" to manufactureDate)
+private fun LiveInspection(
+    model: JobViewModel,
+    state: JobUiState,
+    startVoice: () -> Unit,
+    openSettings: () -> Unit,
+    damage: () -> Unit,
+    addNote: () -> Unit,
+    cameraSetup: @Composable (com.conzo.fieldcapture.wearable.DatStatus, com.conzo.fieldcapture.wearable.MockStatus?) -> Unit,
+) {
+    val dat by model.dat.status.collectAsStateWithLifecycle()
+    val mock = model.mock?.state?.collectAsStateWithLifecycle()?.value
+    val voice by model.voice.state.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var toolsOpen by rememberSaveable { mutableStateOf(false) }
+    var setupOpen by rememberSaveable { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val previewHeight = (maxHeight * .39f).coerceIn(170.dp, 320.dp)
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                CameraPreview(model, dat, mock, previewHeight) {
+                    toolsOpen = true
+                    setupOpen = true
+                    scope.launch { list.scrollToItem(3) }
+                }
             }
-            is Observation.Damage -> with(observation.fields) {
-                listOf("Room" to room, "Surface" to surface, "Visible damage" to damageType,
-                    "Rough extent" to roughSize, "Measured area" to areaSqFt)
+            item { VoicePanel(voice, state.busy, state.message, startVoice, model.voice::stop, openSettings) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Manual capture", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton({ model.submit(JobCommand.CaptureNameplate) }, Modifier.weight(1f).heightIn(min = 48.dp),
+                            enabled = dat.canCapture && !state.busy, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                            Text("Nameplate")
+                        }
+                        OutlinedButton(damage, Modifier.weight(1f).heightIn(min = 48.dp),
+                            enabled = dat.canCapture && !state.busy, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                            Text("Damage")
+                        }
+                        OutlinedButton(addNote, Modifier.weight(1f).heightIn(min = 48.dp),
+                            enabled = !state.busy && state.evaluationSplit == null, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                            Text("Add note")
+                        }
+                    }
+                }
             }
-            is Observation.Note -> with(observation.fields) {
-                listOf("Observation" to this.observation, "Location" to location, "Category" to category, "Follow-up" to followUp)
+            item {
+                val split = state.evaluationSplit
+                Disclosure("Inspection tools", toolsOpen, { toolsOpen = !toolsOpen },
+                    if (split == null) "Camera setup and diagnostics" else "Evaluation capture · ${split.label}") {
+                    Disclosure("Camera setup", setupOpen, { setupOpen = !setupOpen }) { cameraSetup(dat, mock) }
+                    Disclosure("Voice diagnostics") { VoiceDiagnostics(voice, model.voice.models, model.voice::selectModel) }
+                    if (BuildConfig.DEBUG) Disclosure("Evaluation capture", split?.label ?: "Off") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            (listOf(null) + EvaluationSplit.entries).forEach { option ->
+                                TextButton({ model.setEvaluationSplit(option) }, enabled = !state.busy && split != option) {
+                                    Text(option?.label ?: "Off")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        Text("Confidence scores are uncalibrated.", style = MaterialTheme.typography.bodySmall)
-        fields.forEach { (name, field) -> ReviewField(name, field) }
     }
-    if (capture.sync == SyncStatus.RECEIVED && capture.processing == ProcessingStatus.FAILED && model.syncConfigured) {
-        TextButton({ model.retryExtraction(capture.id) }, enabled = !busy) { Text("Retry extraction") }
-    }
-    capture.evidence?.let { evidence ->
-        if (evidence.availability == EvidenceAvailability.MISSING) Text("Saved image is missing.")
-        else TextButton({ showing = true }) { Text("View image") }
-    }
-    if (showing) SavedImageDialog(capture, label, model) { showing = false }
 }
 
 @Composable
-private fun ReviewField(name: String, field: ExtractedField<*>?) {
-    val value = field?.value?.toString() ?: "Unavailable"
-    val details = field?.let {
-        val score = it.confidence?.let { confidence -> "${(confidence * 100).toInt()}%" } ?: "unscored"
-        " · ${it.source} · $score" + if (it.requiresReview) " · review" else ""
-    }.orEmpty()
-    Text("$name: $value$details")
-    field?.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-}
-
-@Composable
-private fun SavedImageDialog(capture: CaptureRecord, label: String, model: JobViewModel, close: () -> Unit) {
-    val bitmap by produceState<Pair<Boolean, Bitmap?>>(false to null, capture) {
-        value = true to model.preview(capture)
+private fun VoicePanel(
+    voice: VoiceUiState, busy: Boolean, captureMessage: String, start: () -> Unit, stop: () -> Unit,
+    openSettings: () -> Unit,
+) {
+    val (label, tone) = when (voice.status) {
+        VoiceStatus.PAUSED -> "Microphone off" to Tone.NEUTRAL
+        VoiceStatus.STARTING -> "Starting microphone" to Tone.NEUTRAL
+        VoiceStatus.LISTENING -> "Listening" to Tone.ACTIVE
+        VoiceStatus.PROCESSING -> "Working" to Tone.WARNING
+        VoiceStatus.SPEAKING -> "Voice feedback" to Tone.ACTIVE
+        VoiceStatus.ERROR -> "Voice unavailable" to Tone.ERROR
     }
-    AlertDialog(
-        onDismissRequest = close,
-        confirmButton = { TextButton(close) { Text("Close") } },
-        title = { Text(label) },
-        text = {
-            val image = bitmap.second
-            if (image != null) {
-                Image(
-                    image.asImageBitmap(), "Saved DAT image",
-                    Modifier.fillMaxWidth().height(280.dp), contentScale = ContentScale.Fit,
-                )
-            } else {
-                Text(if (bitmap.first) "Saved image is unavailable." else "Loading image…")
+    val feedback = when {
+        voice.status == VoiceStatus.ERROR && voice.message.startsWith("Android on-device recognition stopped") ->
+            "Android speech stopped. Retry voice or choose the Vosk fallback in Voice diagnostics."
+        voice.status == VoiceStatus.ERROR || voice.status == VoiceStatus.SPEAKING -> voice.message
+        busy -> "Saving observation…"
+        else -> captureMessage.takeUnless { it == "Job created." }.orEmpty()
+    }
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(3.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Voice control", style = MaterialTheme.typography.titleMedium)
+                    StatusTag(label, tone)
+                }
+                when {
+                    !voice.requested -> Button(start, Modifier.heightIn(min = 48.dp)) { Text("Start voice") }
+                    voice.status == VoiceStatus.ERROR -> {
+                        Button(start, Modifier.heightIn(min = 48.dp)) { Text(if (voice.micGranted) "Retry voice" else "Allow microphone") }
+                        TextButton(stop) { Text("Stop voice") }
+                    }
+                    else -> OutlinedButton(stop, Modifier.heightIn(min = 48.dp)) { Text("Stop voice") }
+                }
             }
-        },
-    )
+            if (feedback.isNotBlank()) Feedback(feedback)
+            else Text("Say “capture nameplate”, “capture damage” with a location, or “note” with an observation.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (voice.requested && !voice.micGranted) TextButton(openSettings) { Text("App settings") }
+        }
+    }
+}
+
+@Composable
+internal fun Feedback(message: String) {
+    val colors = MaterialTheme.colorScheme
+    val tone = when {
+        message.startsWith("Retake", ignoreCase = true) -> colors.tertiaryContainer to colors.onTertiaryContainer
+        message.startsWith("Could not", ignoreCase = true) || message.contains("unavailable", ignoreCase = true) ->
+            colors.errorContainer to colors.onErrorContainer
+        message.contains("saved", ignoreCase = true) -> colors.primaryContainer to colors.onPrimaryContainer
+        else -> colors.surfaceVariant to colors.onSurfaceVariant
+    }
+    Surface(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, shape = MaterialTheme.shapes.medium,
+        color = tone.first, contentColor = tone.second) {
+        Text(message, Modifier.padding(horizontal = 10.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun VoiceDiagnostics(voice: VoiceUiState, models: List<SpeechModel>, selectModel: (SpeechModel) -> Unit) {
+    if (voice.status == VoiceStatus.ERROR) Text(voice.message)
+    if (models.size > 1) {
+        Text("Recognition selection: ${voice.selectedModel.label}")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            models.forEach { model ->
+                OutlinedButton({ selectModel(model) }, enabled = !voice.requested && voice.selectedModel != model) {
+                    Text(model.label)
+                }
+            }
+        }
+    }
+    voice.activeModel?.let { Text("Recognition model: ${it.label}") }
+    if (voice.selectionMessage.isNotBlank()) Text(voice.selectionMessage)
+    Text("Microphone turn ${voice.listeningTurn}")
+    if (voice.audio.isNotBlank()) Text(voice.audio)
+    if (voice.partial.isNotBlank()) Text("Partial: ${voice.partial}")
+    if (voice.attempts.isEmpty()) Text("No final transcript yet.")
+    voice.attempts.forEach { attempt ->
+        val result = when (val parsed = attempt.parsed) {
+            ParsedCommand.Unrecognized -> "Unrecognized"
+            is ParsedCommand.Clarify -> "Clarification · ${parsed.prompt}"
+            is ParsedCommand.Ready -> when (val command = parsed.command) {
+                JobCommand.CaptureNameplate -> "Capture nameplate"
+                is JobCommand.CaptureDamage -> "Capture damage · ${command.room} · ${command.surface}"
+                is JobCommand.AddNote -> "Add note · ${command.text}"
+            }
+        }
+        HorizontalDivider()
+        Text("Turn ${attempt.turn} · ${attempt.model.label} · Final: ${attempt.transcript}")
+        attempt.listeningMs?.let { Text("Listening to final: $it ms") }
+        attempt.constrained?.let { Text("Grammar suggestion: $it") }
+        Text("Parser: $result")
+        attempt.playbackCompleted?.let { played ->
+            Text("Feedback ${if (played) "completed" else "failed"}: ${attempt.feedback}")
+        }
+    }
 }
