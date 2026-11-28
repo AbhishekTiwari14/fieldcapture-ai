@@ -1,4 +1,6 @@
+import java.io.File
 import java.util.Properties
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -31,6 +33,7 @@ android {
     }
 
     buildFeatures { buildConfig = true }
+    androidResources { noCompress += "zip" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -41,6 +44,35 @@ android {
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
+val speechModel = layout.projectDirectory.file("src/main/assets/vosk-model-small-en-us-0.15.zip").asFile
+val comparisonModel = layout.projectDirectory.file("src/debug/assets/vosk-model-small-en-in-0.4.zip").asFile
+val verifySpeechModel by tasks.registering {
+    inputs.files(speechModel, comparisonModel)
+    doLast {
+        fun verify(archive: File, expected: String) {
+            check(archive.isFile) { "Download ${archive.name} using the README setup commands." }
+            val digest = MessageDigest.getInstance("SHA-256")
+            archive.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            val checksum = digest.digest().joinToString("") { "%02x".format(it) }
+            check(checksum == expected) {
+                "The checksum for ${archive.name} differs from the pinned archive. Download it again."
+            }
+        }
+        verify(speechModel, "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498")
+        if (comparisonModel.isFile) {
+            verify(comparisonModel, "20663dcac4d5cb783a579c54d98339344a688e4ec6e1b4a4b059fd1235454cc7")
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(verifySpeechModel) }
+
 dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation(platform("androidx.compose:compose-bom:2026.05.01"))
@@ -50,6 +82,7 @@ dependencies {
     implementation("androidx.room:room-runtime:2.8.4")
     ksp("androidx.room:room-compiler:2.8.4")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("com.alphacephei:vosk-android:0.3.75")
 
     val dat = "1.0.1"
     implementation("com.meta.wearable:mwdat-core:$dat")

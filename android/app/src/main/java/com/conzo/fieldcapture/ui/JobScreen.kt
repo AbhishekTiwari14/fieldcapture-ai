@@ -40,18 +40,24 @@ import com.conzo.fieldcapture.jobs.EvidenceAvailability
 import com.conzo.fieldcapture.jobs.JobCommand
 import com.conzo.fieldcapture.jobs.JobRecord
 import com.conzo.fieldcapture.jobs.Observation
+import com.conzo.fieldcapture.voice.ParsedCommand
+import com.conzo.fieldcapture.voice.SpeechModel
+import com.conzo.fieldcapture.voice.VoiceUiState
+import com.conzo.fieldcapture.voice.VoiceStatus
 
 @Composable
 internal fun JobScreen(
     model: JobViewModel,
     requestNearby: () -> Unit,
     requestCamera: () -> Unit,
+    startVoice: () -> Unit,
     requestDat: () -> Unit,
     registerDat: () -> Unit,
     openSettings: () -> Unit,
     export: (String) -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    val voice by model.voice.state.collectAsStateWithLifecycle()
     val job = state.active
     var creating by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = job != null) { model.goToList() }
@@ -78,6 +84,20 @@ internal fun JobScreen(
                                 }
                             }
                         } else {
+                            Text(voice.message, modifier = Modifier.fillMaxWidth())
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                when {
+                                    !voice.requested -> OutlinedButton(startVoice) { Text("Start voice") }
+                                    voice.status == VoiceStatus.ERROR -> OutlinedButton(startVoice) {
+                                        Text(if (voice.micGranted) "Retry voice" else "Allow microphone")
+                                    }
+                                }
+                                if (voice.requested) TextButton(model.voice::stop) { Text("Stop voice") }
+                                if (voice.requested && !voice.micGranted) {
+                                    TextButton(openSettings) { Text("App settings") }
+                                }
+                            }
+                            VoiceDiagnostics(voice, model.voice.models, model.voice::selectModel)
                             Workspace(job, model, state.busy, state.message, export) { actions ->
                                 CameraPanel(
                                     model, requestNearby, requestCamera, requestDat, registerDat, openSettings, actions,
@@ -93,6 +113,50 @@ internal fun JobScreen(
                 creating = false
                 model.create(title)
             }
+        }
+    }
+}
+
+@Composable
+private fun VoiceDiagnostics(voice: VoiceUiState, models: List<SpeechModel>, selectModel: (SpeechModel) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    TextButton({ expanded = !expanded }) {
+        Text(if (expanded) "Hide voice diagnostics" else "Voice diagnostics")
+    }
+    if (!expanded) return
+    if (models.size > 1) {
+        Text("Recognition selection: ${voice.selectedModel.label}")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            models.forEach { model ->
+                OutlinedButton({ selectModel(model) }, enabled = !voice.requested && voice.selectedModel != model) {
+                    Text(model.label)
+                }
+            }
+        }
+    }
+    voice.activeModel?.let { Text("Recognition model: ${it.label}") }
+    if (voice.selectionMessage.isNotBlank()) Text(voice.selectionMessage)
+    Text("Microphone turn ${voice.listeningTurn}")
+    if (voice.audio.isNotBlank()) Text(voice.audio)
+    if (voice.partial.isNotBlank()) Text("Partial: ${voice.partial}")
+    if (voice.attempts.isEmpty()) Text("No final transcript yet.")
+    voice.attempts.forEach { attempt ->
+        val result = when (val parsed = attempt.parsed) {
+            ParsedCommand.Unrecognized -> "Unrecognized"
+            is ParsedCommand.Clarify -> "Clarification · ${parsed.prompt}"
+            is ParsedCommand.Ready -> when (val command = parsed.command) {
+                JobCommand.CaptureNameplate -> "Capture nameplate"
+                is JobCommand.CaptureDamage -> "Capture damage · ${command.room} · ${command.surface}"
+                is JobCommand.AddNote -> "Add note · ${command.text}"
+            }
+        }
+        HorizontalDivider()
+        Text("Turn ${attempt.turn} · ${attempt.model.label} · Final: ${attempt.transcript}")
+        attempt.listeningMs?.let { Text("Listening to final: $it ms") }
+        attempt.constrained?.let { Text("Grammar suggestion: $it") }
+        Text("Parser: $result")
+        attempt.playbackCompleted?.let { played ->
+            Text("Feedback ${if (played) "completed" else "failed"}: ${attempt.feedback}")
         }
     }
 }

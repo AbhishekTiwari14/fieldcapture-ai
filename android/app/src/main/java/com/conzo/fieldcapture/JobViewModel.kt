@@ -9,18 +9,23 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.conzo.fieldcapture.jobs.CaptureRecord
+import com.conzo.fieldcapture.jobs.CommandOutcome
 import com.conzo.fieldcapture.jobs.ImageSource
 import com.conzo.fieldcapture.jobs.JobCommand
+import com.conzo.fieldcapture.jobs.JobCommandExecutor
 import com.conzo.fieldcapture.jobs.JobRecord
 import com.conzo.fieldcapture.jobs.JobSummary
 import com.conzo.fieldcapture.jobs.Observation
 import com.conzo.fieldcapture.jobs.timestamp
+import com.conzo.fieldcapture.voice.VoiceWalkthrough
 import com.conzo.fieldcapture.wearable.DatCamera
 import com.conzo.fieldcapture.wearable.MockControls
 import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -38,13 +43,22 @@ internal class JobViewModel(
     application: Application,
     private val saved: SavedStateHandle,
 ) : AndroidViewModel(application) {
-    private val store = (application as FieldCaptureApplication).jobs
+    private val app = application as FieldCaptureApplication
+    private val store = app.jobs
     private val resolver = application.contentResolver
-    val dat = DatCamera(application)
+    val dat = DatCamera(app.datInitialization)
     val mock = if (BuildConfig.DEBUG) MockControls(application, dat) else null
 
     private val _state = MutableStateFlow(JobUiState())
     val state = _state.asStateFlow()
+    private val commands = JobCommandExecutor(
+        saveImage = ::saveDatImage,
+        saveNote = { id, note -> store.saveNote(id, note) },
+        reportFailure = { Log.w("FieldCaptureJobs", "Command save failed (${it.javaClass.simpleName})") },
+    )
+    val voice = VoiceWalkthrough(application, viewModelScope) { jobId, command ->
+        submitCommand(jobId, command).await()
+    }
 
     init { refresh() }
 
@@ -61,6 +75,8 @@ internal class JobViewModel(
     }
 
     fun goToList() = runAction("Could not load jobs.") {
+        voice.stop()
+        voice.clearDiagnostics()
         dat.stop()
         saved.remove<String>("activeJob")
         _state.update { it.copy(active = null) }
@@ -74,40 +90,56 @@ internal class JobViewModel(
 
     fun delete() = withActiveJob("Could not delete the job.") { id ->
         store.delete(id)
+        voice.stop()
+        voice.clearDiagnostics()
         dat.stop()
         saved.remove<String>("activeJob")
         _state.update { it.copy(active = null) }
         reload("Job deleted.")
     }
 
+    fun startVoice() {
+        _state.value.active?.id?.let(voice::start)
+    }
+
     fun submit(command: JobCommand) {
-        if (command is JobCommand.AddNote) {
-            if (command.text.isBlank()) return showMessage("Enter a note first.")
-            withActiveJob("Could not save the note.") { id ->
-                store.saveNote(id, Observation.Note(command.text))
-                reload("Note saved.")
-            }
-            return
-        }
-        if (_state.value.busy) return
-        val observation = when (command) {
-            JobCommand.CaptureNameplate -> Observation.Nameplate()
-            is JobCommand.CaptureDamage -> {
-                if (command.room.isBlank() || command.surface.isBlank()) {
-                    return showMessage("Enter both room and surface.")
+        _state.value.active?.id?.let { submitCommand(it, command) }
+    }
+
+    // The save belongs to the job, so backgrounding or stopping voice only cancels its feedback.
+    // Claim the same busy flag as touch actions before issuing any work that can suspend.
+    private fun submitCommand(jobId: String, command: JobCommand) =
+        viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
+            if (_state.value.active?.id != jobId) return@async CommandOutcome.NO_JOB
+            if (_state.value.busy) return@async CommandOutcome.BUSY
+            _state.update { it.copy(busy = true, message = "") }
+            try {
+                val outcome = commands.execute(jobId, command)
+                if (outcome == CommandOutcome.IMAGE_SAVED || outcome == CommandOutcome.NOTE_SAVED) {
+                    try {
+                        reload(outcome.message)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.w("FieldCaptureJobs", "Could not refresh saved record (${failure.javaClass.simpleName})")
+                        showMessage("${outcome.message} Reopen the job to refresh Review.")
+                    }
+                } else {
+                    showMessage(outcome.message)
                 }
-                Observation.Damage(command.room.trim(), command.surface.trim())
+                outcome
+            } finally {
+                _state.update { it.copy(busy = false) }
             }
-            is JobCommand.AddNote -> return
         }
-        val frame = dat.latestValidFrame() ?: return showMessage("Wait for a fresh DAT frame.")
+
+    private suspend fun saveDatImage(jobId: String, observation: Observation): Boolean {
+        val frame = dat.latestValidFrame() ?: return false
         val frameAge = (SystemClock.elapsedRealtime() - frame.arrivedAtMs).coerceAtLeast(0)
         val capturedAt = timestamp(Instant.now().minusMillis(frameAge))
         val source = if (mock?.state?.value?.enabled == true) ImageSource.MOCK else ImageSource.DAT
-        withActiveJob("Could not save the image. Check available storage and try again.") { id ->
-            store.saveImage(id, observation, frame, capturedAt, source)
-            reload("Image saved.")
-        }
+        store.saveImage(jobId, observation, frame, capturedAt, source)
+        return true
     }
 
     suspend fun preview(capture: CaptureRecord): Bitmap? = try {
@@ -168,6 +200,7 @@ internal class JobViewModel(
     }
 
     override fun onCleared() {
+        voice.close()
         try {
             dat.close()
         } finally {

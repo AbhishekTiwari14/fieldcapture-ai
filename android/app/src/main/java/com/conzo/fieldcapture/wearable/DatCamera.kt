@@ -1,7 +1,6 @@
 package com.conzo.fieldcapture.wearable
 
 import android.app.Activity
-import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
@@ -70,7 +69,7 @@ internal data class DatStatus(
 /** One main-thread owner for DAT handles. The decoder runs on a separate worker. */
 @MainThread
 internal class DatCamera(
-    private val context: Context,
+    private val datInitialization: DatInitialization,
     private val staleAfterMs: Long = 3_000,
     private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
@@ -140,37 +139,35 @@ internal class DatCamera(
     }
 
     private fun initialize() {
-        Wearables.initialize(context).fold(
-            onSuccess = {
-                _status.update { it.copy(initialized = true, message = "DAT initialized.") }
-                scope.launch {
-                    selector.activeDeviceFlow().collect {
-                        activeDevice = it
-                        if (it != null && _status.value.permission != DatPermission.GRANTED) {
-                            refreshDatPermission()
-                        }
-                        signal()
-                    }
-                }
-                scope.launch {
-                    Wearables.devices.collect { devices ->
-                        _status.update { it.copy(discovered = devices.size) }
-                        signal()
-                    }
-                }
-                scope.launch {
-                    Wearables.registrationState.collect { registration ->
-                        lastRegistration = registration
-                        _status.update { it.copy(registration = registration.name) }
-                        refreshDatPermission()
-                    }
-                }
-                scope.launch {
-                    Wearables.registrationErrorStream.collect { message(it.description) }
-                }
-            },
-            onFailure = { error, _ -> message("DAT initialization failed: ${error.description}") },
-        )
+        val error = datInitialization.ensureInitialized()
+        if (error != null) {
+            message("DAT initialization failed: $error")
+            return
+        }
+        _status.update { it.copy(initialized = true, message = "DAT initialized.") }
+        scope.launch {
+            selector.activeDeviceFlow().collect {
+                activeDevice = it
+                if (it != null && _status.value.permission != DatPermission.GRANTED) refreshDatPermission()
+                signal()
+            }
+        }
+        scope.launch {
+            Wearables.devices.collect { devices ->
+                _status.update { it.copy(discovered = devices.size) }
+                signal()
+            }
+        }
+        scope.launch {
+            Wearables.registrationState.collect { registration ->
+                lastRegistration = registration
+                _status.update { it.copy(registration = registration.name) }
+                refreshDatPermission()
+            }
+        }
+        scope.launch {
+            Wearables.registrationErrorStream.collect { message(it.description) }
+        }
     }
 
     fun register(activity: Activity) {

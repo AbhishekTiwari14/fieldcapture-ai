@@ -49,7 +49,7 @@ class JobStoreTest {
         val damage = store.saveImage(
             job.id, Observation.Damage("Fixture room", "Wall"), fixtureFrame(), timestamp(), ImageSource.MOCK,
         )
-        val note = store.saveNote(job.id, Observation.Note("Fixture note"))
+        val note = store.saveNote(job.id, Observation.Note("Fixture note", originalTranscript = "note Fixture note"))
         store.rename(job.id, "Renamed fixture")
         reopen()
 

@@ -20,6 +20,8 @@
 *.iml
 *.apk
 *.aab
+/android/app/src/main/assets/vosk-model-small-en-us-0.15.zip
+/android/app/src/debug/assets/vosk-model-small-en-in-0.4.zip
 # Python
 .venv/
 .uv-python/

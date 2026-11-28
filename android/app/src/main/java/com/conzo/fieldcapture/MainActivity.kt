@@ -28,6 +28,9 @@ class MainActivity : ComponentActivity() {
     private val cameraPermission = registerForActivityResult(RequestPermission()) {
         refreshAndroidPermissions()
     }
+    private val microphonePermission = registerForActivityResult(RequestPermission()) {
+        refreshAndroidPermissions()
+    }
     private val datPermission = registerForActivityResult(Wearables.RequestPermissionContract()) {
         it.fold(
             onSuccess = model.dat::onDatPermissionResult,
@@ -44,6 +47,12 @@ class MainActivity : ComponentActivity() {
                 model = model,
                 requestNearby = { nearbyPermission.launch(Manifest.permission.BLUETOOTH_CONNECT) },
                 requestCamera = { cameraPermission.launch(Manifest.permission.CAMERA) },
+                startVoice = {
+                    model.startVoice()
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
                 requestDat = { datPermission.launch(Permission.CAMERA) },
                 registerDat = { model.dat.register(this) },
                 openSettings = {
@@ -61,14 +70,17 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshAndroidPermissions()
         model.dat.setForeground(true)
+        model.voice.setForeground(true)
     }
 
     override fun onPause() {
+        model.voice.setForeground(false)
         model.dat.setForeground(false)
         super.onPause()
     }
 
     private fun refreshAndroidPermissions() {
+        model.voice.setMicPermission(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
         model.dat.androidPermissions(
             nearby = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED,
             camera = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,

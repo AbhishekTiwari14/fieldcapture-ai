@@ -1,5 +1,7 @@
 package com.conzo.fieldcapture.jobs
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -68,7 +70,13 @@ internal sealed interface Observation {
 
     @Serializable
     @SerialName("note")
-    data class Note(val text: String, val fields: NoteFields = NoteFields()) : Observation
+    @OptIn(ExperimentalSerializationApi::class)
+    data class Note(
+        val text: String,
+        val fields: NoteFields = NoteFields(),
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        @SerialName("original_transcript") val originalTranscript: String? = null,
+    ) : Observation
 }
 
 @Serializable
@@ -178,5 +186,5 @@ internal data class DraftLineItem(
 internal sealed interface JobCommand {
     data object CaptureNameplate : JobCommand
     data class CaptureDamage(val room: String, val surface: String) : JobCommand
-    data class AddNote(val text: String) : JobCommand
+    data class AddNote(val text: String, val originalTranscript: String? = null) : JobCommand
 }
