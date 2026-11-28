@@ -153,6 +153,22 @@ internal data class CaptureQuality(
     @SerialName("assessment_version") val assessmentVersion: String? = null,
     val metrics: QualityMetrics? = null,
     @SerialName("retake_reason") val retakeReason: String? = null,
+    val checks: List<CaptureQualityCheck> = emptyList(),
+    @SerialName("rejection_reasons") val rejectionReasons: List<String> = emptyList(),
+    @SerialName("analysis_long_edge_px") val analysisLongEdgePx: Int? = null,
+    @SerialName("dark_luminance_cutoff") val darkLuminanceCutoff: Int? = null,
+    @SerialName("bright_luminance_cutoff") val brightLuminanceCutoff: Int? = null,
+    @SerialName("text_edge_margin") val textEdgeMargin: Double? = null,
+)
+
+@Serializable
+internal data class CaptureQualityCheck(
+    val metric: String,
+    val value: Double?,
+    val limit: String,
+    val threshold: Double,
+    val status: String,
+    @SerialName("failure_reason") val failureReason: String? = null,
 )
 
 @Serializable
@@ -182,7 +198,7 @@ internal data class DraftLineItem(
     @SerialName("requires_review") val requiresReview: Boolean,
 )
 
-// Touch controls and the future voice parser submit the same commands.
+// Touch controls and voice submit the same commands.
 internal sealed interface JobCommand {
     data object CaptureNameplate : JobCommand
     data class CaptureDamage(val room: String, val surface: String) : JobCommand

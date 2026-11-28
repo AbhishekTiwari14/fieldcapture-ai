@@ -83,6 +83,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.4")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.alphacephei:vosk-android:0.3.75")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     val dat = "1.0.1"
     implementation("com.meta.wearable:mwdat-core:$dat")

@@ -8,6 +8,7 @@ internal class VoiceDialogue(private val nowNanos: () -> Long = System::nanoTime
         data object Dictation : Pending
         data class Surface(val room: String) : Pending
         data class Confirmation(val command: JobCommand, val replyPrompt: String) : Pending
+        data class Retake(val command: JobCommand) : Pending
     }
 
     private companion object {
@@ -48,6 +49,8 @@ internal class VoiceDialogue(private val nowNanos: () -> Long = System::nanoTime
         if (pending != null && listeningSince == null) listeningSince = nowNanos()
     }
 
+    fun awaitRetake(command: JobCommand) = change(Pending.Retake(command))
+
     fun resolve(transcript: SpeechEvent.Transcript): ParsedCommand {
         val reply = clean(transcript.text)
         val context = current()
@@ -72,6 +75,21 @@ internal class VoiceDialogue(private val nowNanos: () -> Long = System::nanoTime
                 noteReadback(note?.text ?: transcript.text, transcript.text)
             }
             is Pending.Confirmation -> confirmReply(context, reply, transcript.text)
+            is Pending.Retake -> {
+                if (reply == "retake" || reply == "retry") {
+                    change(null)
+                    ParsedCommand.Ready(context.command)
+                } else if (CommandParser.parse(transcript.text) != ParsedCommand.Unrecognized || pastTenseNameplate.matches(reply)) {
+                    change(null)
+                    newRequest(transcript.text)
+                } else {
+                    if (++unclearReplies < 2) ParsedCommand.Clarify("Say retake or cancel.")
+                    else {
+                        change(null)
+                        ParsedCommand.Clarify("Retake cleared. Say a new command.")
+                    }
+                }
+            }
             null -> newRequest(transcript.text, transcript.constrained)
         }
     }

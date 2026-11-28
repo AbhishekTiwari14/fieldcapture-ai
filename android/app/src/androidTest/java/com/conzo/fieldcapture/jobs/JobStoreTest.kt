@@ -77,6 +77,28 @@ class JobStoreTest {
     }
 
     @Test
+    fun qualityMetadataPersistsAndRetakeNeverCreatesAnOutboxRow() = runBlocking {
+        val job = store.create("Quality contract fixture")
+        val quality = CaptureQuality(
+            status = QualityStatus.PASSED, assessmentVersion = "fixture",
+            metrics = QualityMetrics(120.0, 90.0, null),
+            checks = listOf(CaptureQualityCheck("laplacian_variance", 120.0, "MINIMUM", 45.0, "PASS")),
+        )
+        val rejected = runCatching {
+            store.saveImage(job.id, Observation.Nameplate(), fixtureFrame(), timestamp(), ImageSource.MOCK,
+                quality.copy(status = QualityStatus.RETAKE))
+        }
+        assertTrue(rejected.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(JobSync(0, 0), store.load(job.id)?.sync)
+        assertTrue(evidenceDir.listFiles().orEmpty().isEmpty())
+        store.saveImage(job.id, Observation.Nameplate(), fixtureFrame(), timestamp(), ImageSource.MOCK, quality)
+        reopen()
+        val restored = jobJson.decodeFromString<JobRecord>(store.export(job.id))
+        assertEquals(quality, restored.captures.single().quality)
+        assertEquals(JobSync(1, 1), restored.sync)
+    }
+
+    @Test
     fun missingEvidenceKeepsTheRecordAndStartupRemovesOrphans() = runBlocking {
         val job = store.create("Reconciliation fixture")
         val capture = store.saveImage(job.id, Observation.Nameplate(), fixtureFrame(), timestamp(), ImageSource.MOCK)

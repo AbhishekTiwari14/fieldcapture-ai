@@ -3,25 +3,24 @@ package com.conzo.fieldcapture
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.conzo.fieldcapture.jobs.CaptureRecord
 import com.conzo.fieldcapture.jobs.CommandOutcome
+import com.conzo.fieldcapture.jobs.DatImageCapture
 import com.conzo.fieldcapture.jobs.ImageSource
 import com.conzo.fieldcapture.jobs.JobCommand
 import com.conzo.fieldcapture.jobs.JobCommandExecutor
 import com.conzo.fieldcapture.jobs.JobRecord
 import com.conzo.fieldcapture.jobs.JobSummary
 import com.conzo.fieldcapture.jobs.Observation
-import com.conzo.fieldcapture.jobs.timestamp
 import com.conzo.fieldcapture.voice.VoiceWalkthrough
 import com.conzo.fieldcapture.wearable.DatCamera
 import com.conzo.fieldcapture.wearable.MockControls
 import java.io.IOException
-import java.time.Instant
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -51,8 +50,13 @@ internal class JobViewModel(
 
     private val _state = MutableStateFlow(JobUiState())
     val state = _state.asStateFlow()
+    private val imageCapture = DatImageCapture(dat, store,
+        File(application.filesDir, "quality-rejections").takeIf { BuildConfig.DEBUG })
     private val commands = JobCommandExecutor(
-        saveImage = ::saveDatImage,
+        captureImage = { id, observation ->
+            val source = if (mock?.state?.value?.enabled == true) ImageSource.MOCK else ImageSource.DAT
+            imageCapture.capture(id, observation, source)
+        },
         saveNote = { id, note -> store.saveNote(id, note) },
         reportFailure = { Log.w("FieldCaptureJobs", "Command save failed (${it.javaClass.simpleName})") },
     )
@@ -103,7 +107,12 @@ internal class JobViewModel(
     }
 
     fun submit(command: JobCommand) {
-        _state.value.active?.id?.let { submitCommand(it, command) }
+        _state.value.active?.id?.let { id ->
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val outcome = submitCommand(id, command).await()
+                if (outcome.isRetake) voice.announceRetake(outcome.message)
+            }
+        }
     }
 
     // The save belongs to the job, so backgrounding or stopping voice only cancels its feedback.
@@ -132,15 +141,6 @@ internal class JobViewModel(
                 _state.update { it.copy(busy = false) }
             }
         }
-
-    private suspend fun saveDatImage(jobId: String, observation: Observation): Boolean {
-        val frame = dat.latestValidFrame() ?: return false
-        val frameAge = (SystemClock.elapsedRealtime() - frame.arrivedAtMs).coerceAtLeast(0)
-        val capturedAt = timestamp(Instant.now().minusMillis(frameAge))
-        val source = if (mock?.state?.value?.enabled == true) ImageSource.MOCK else ImageSource.DAT
-        store.saveImage(jobId, observation, frame, capturedAt, source)
-        return true
-    }
 
     suspend fun preview(capture: CaptureRecord): Bitmap? = try {
         capture.evidence?.let { store.preview(it) }
@@ -201,6 +201,7 @@ internal class JobViewModel(
 
     override fun onCleared() {
         voice.close()
+        imageCapture.close()
         try {
             dat.close()
         } finally {

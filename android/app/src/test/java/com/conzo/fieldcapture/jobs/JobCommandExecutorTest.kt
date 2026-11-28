@@ -13,9 +13,9 @@ class JobCommandExecutorTest {
     @Test fun routesDamageMetadataAndNoteToTheActiveJob() = runBlocking {
         val writes = mutableListOf<Pair<String, Observation>>()
         val commands = JobCommandExecutor(
-            saveImage = { id, image ->
+            captureImage = { id, image ->
                 writes += id to image
-                true
+                CommandOutcome.IMAGE_SAVED
             },
             saveNote = { id, note -> writes += id to note },
             reportFailure = { throw AssertionError(it) },
@@ -30,9 +30,9 @@ class JobCommandExecutorTest {
     @Test fun successWaitsForTheSaveToReturn() = runBlocking {
         val durable = CompletableDeferred<Unit>()
         val commands = JobCommandExecutor(
-            saveImage = { _, _ ->
+            captureImage = { _, _ ->
                 durable.await()
-                true
+                CommandOutcome.IMAGE_SAVED
             },
             saveNote = { _, _ -> throw AssertionError("Unexpected note") },
             reportFailure = { throw AssertionError(it) },
@@ -47,9 +47,9 @@ class JobCommandExecutorTest {
         var imageAttempts = 0
         val failures = mutableListOf<Exception>()
         val commands = JobCommandExecutor(
-            saveImage = { _, _ ->
+            captureImage = { _, _ ->
                 imageAttempts++
-                false
+                CommandOutcome.CAMERA_UNAVAILABLE
             },
             saveNote = { _, _ -> throw IOException("Test storage failure") },
             reportFailure = failures::add,

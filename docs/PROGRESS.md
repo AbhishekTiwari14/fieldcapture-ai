@@ -254,3 +254,70 @@ For a live trial, keep Wi-Fi and mobile data off, start the DAT preview in a tes
 **Repeatable phone check.** With a test job open and fresh DAT preview visible, disable Wi-Fi and mobile data. In **Voice diagnostics**, choose **Automatic** while paused and start voice. Wait for the active recognizer and microphone turn. Speak the three commands in the [walkthrough](#phase-3-offline-walkthrough), confirm the note only after a correct readback, and wait for the next microphone turn after each spoken reply. Check the new images, room, surface and note in Review after reopening the app. Use **US English** in diagnostics if you need to check the bundled fallback path explicitly.
 
 Phase 4 is the next gate, pending approval. It covers bounded fresh-frame selection, local quality checks, spoken retakes and preservation of the accepted original evidence. Suggested commit `feat: finalize offline hands-free voice commands`.
+
+## Phase 4 — offline image quality and retakes
+
+- Both touch and voice use the same capture operation. It collects up to three distinct new frames in a 450 ms window, ranks candidates by fewest failure reasons and then highest Laplacian variance, and verifies the selected frame’s age and DAT generation again before saving. Accepted PNGs keep their original dimensions and existing hash and outbox semantics. A rejected frame creates no capture, evidence or outbox entry. Debug builds keep up to 100 separate app-private rejection reports with metrics and DAT provenance. They omit rejected images.
+- `ImageQualityAnalyzer` is independent of Android UI, voice and storage. It evaluates 8-bit luma at an aspect-preserving long edge capped at 320 px. Dark pixels have luma ≤35 and bright pixels ≥245. Nameplate candidates passing photometry also use the bundled Latin ML Kit text recognizer 16.0.1 for line count, median text height, line-box area coverage and proximity to frame edges. OCR input is capped at 960 px, and text content is discarded. Damage uses photometry only. It cannot judge whether the damage itself is fully in frame. [Bundled ML Kit text recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)
+- Manual rejection shows and speaks the first actionable reason. A voice rejection offers “retake” or “cancel,” with room and surface carried forward for the redo. The 30-second reply window begins when the mic reopens. Capture success is announced after local storage commits.
+- The first compile found an untyped OCR coroutine result. After specifying the result type, `gradlew.bat --offline --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest` succeeded in 5m 35s. All 42 JVM tests passed. The debug APK installed on the connected CPH2717 (Android 16, API 36) and matched the local SHA-256 `c5dfa1daad1db12f6daa3fcf226e50d462b2d188ebc516023c966908f3dd07ff`. The universal debug APK is 229,519,069 bytes, an increase of 46,257,899 bytes from Phase 3 with OCR model assets and native libraries for four ABIs.
+- With Wi-Fi and mobile data both at `0` and `Active default network: none`, instrumentation returned `OK (6 tests)`. Bundled OCR detected three centered Latin lines in a generated bitmap fixture on the handset. Four Room and evidence tests passed, including quality metadata after database reopen and no outbox entry on rejection. The native support probe still detected `en-GB`. Restored the original radio settings after the run.
+
+### Initial threshold profiles
+
+| Metric | Nameplate | Damage |
+| --- | ---: | ---: |
+| Minimum Laplacian variance | 100 | 45 |
+| Minimum mean luma | 45 | 40 |
+| Maximum dark pixel ratio | 0.70 | 0.75 |
+| Maximum bright pixel ratio | 0.35 | 0.50 |
+| Minimum OCR lines | 2 | — |
+| Minimum median OCR line height / image height | 0.025 | — |
+| Minimum summed OCR line box area / frame area | 0.030 | — |
+| Maximum fraction of detected lines within 2% of an edge | 0 | — |
+
+The nameplate sharpness and luminance start from the architecture hypotheses. The lower damage cutoffs account for smoother surfaces. The clip limits allow some highlights and shadows while rejecting large saturated or dark regions. The OCR thresholds prefer multiple readable lines with a margin. These are provisional thresholds configured in `QualityThresholds`. Smooth damage can resemble blur, unrelated text can satisfy the nameplate checks, and partially cropped text can escape OCR edge checks. The framing score is a geometry heuristic. Single-line plates may be rejected.
+
+### Developer walkthrough results
+
+Phase 4 implementation is complete, with partial manual verification on the installed APK. These are the developer’s observations.
+
+| Attempt | Observed result |
+| --- | --- |
+| Clear washing machine nameplate | Image saved. |
+| Partially visible nameplate | “Nameplate text is too small. Move closer.” Review stayed at 1. |
+| Motion-blurred image | “Image lacks sharp detail. Hold still and let the camera focus. Say retake when ready, or cancel.” |
+| Hands-free retake | Two further text-size rejections. Moving the phone very close led to a successful hands-free retake. |
+| Normal damage view | Image saved. |
+
+The retake sequence confirms that listening resumed and accepted a spoken retry. Low light, overexposure and a damage rejection followed by a retake were deferred. The stale-frame scenario and full quality calibration remain open.
+
+### Walkthrough metrics and threshold decision
+
+Read the stored capture and rejection reports from the same job on the phone. All nine records identify `meta_dat_mock`. The accepted images are 480 × 640. The reported median line heights below are percentages of image height, coverage is summed OCR line-box area as a percentage of frame area, and edge is the percentage of detected lines near an edge. Times are IST on 28 November 2026.
+
+| Time | Result | Laplacian variance | Median line height | Coverage | Edge |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 19:40:55 | Clear nameplate accepted | 629.47 | 2.97% | 7.73% | 0% |
+| 19:43:11 | Text height, coverage and edge failed | 300.26 | 1.56% | 1.18% | 83.33% |
+| 19:44:24 | Text height and edge failed | 561.60 | 1.41% | 3.71% | 81.82% |
+| 19:48:29 | Blur rejection | 51.48 | — | — | — |
+| 19:51:16 | Blur rejection | 15.90 | — | — | — |
+| 19:51:33 | Text height alone failed | 1,212.72 | 1.95% | 7.83% | 0% |
+| 19:51:45 | Text height and edge failed | 1,375.68 | 2.11% | 8.97% | 12.50% |
+| 19:51:56 | Close nameplate retake accepted | 1,062.25 | 3.05% | 15.65% | 0% |
+| 19:54:54 | Normal damage accepted | 279.93 | — | — | — |
+
+The 2.5% median height cutoff was decisive on one sharp, centered attempt with 14 detected lines. The other three text-size rejections would still fail the coverage or edge checks if the height cutoff were relaxed. The first actionable prompt can therefore mention text size while the report also contains an edge failure. The sole height-only reject warrants checking readability around the cutoff. The debug journal keeps metrics without rejected PNGs, so the small text cannot be independently judged for legibility. Both accepted nameplates cleared the cutoff. Keep the threshold unchanged and provisional. Calibrate on new permitted near-cutoff examples with a manual per-field readability label and original frames, grouped by physical label. A single label and this walkthrough cannot establish the false-reject rate.
+
+Preserved the three accepted PNGs and six raw rejection reports with a manifest under the Git-ignored `private-media/phase4-development/2026-11-28-walkthrough/` directory. The extracted PNG byte sizes, dimensions, and SHA-256 hashes matched the Room evidence records. These are development samples. Keep the same physical scenes out of the held-out dataset and keep the files private.
+
+### Phone verification and development calibration
+
+1. Keep the phone offline with Wi-Fi and mobile data off. Open a dedicated development job and use **Enable mock → Register → Pair mock glasses → Power on → Use rear camera**. Grant DAT camera access if prompted. Start the preview and wait for fresh frames. Use a permitted real appliance label and a permitted textured damage scene.
+2. Record the starting **Review** count. Tap **Capture nameplate** on a dim or badly framed view. Verify actionable text and audible guidance, and check that the count does not change. Repeat on a centered, readable label to confirm one durable image.
+3. Start voice and wait for **Listening**. Aim at the permitted damage scene in low light and say “capture damage kitchen north wall.” Hear the retake guidance. Check that diagnostics advances the microphone turn without executing a command from the app’s feedback. Improve the light and say “retake” after listening resumes. Review exactly one new damage image with the original metadata. Reopen the app and verify the accepted images, JSON quality checks and pending counts.
+4. Capture labeled development examples for sharp, motion-blurred, dark, overexposed and clipped or distant nameplate views and a smooth damage surface. Write down expected usability, scene group, capture type, time, and observed result before reading the scores. Accepted reports are in job JSON. Debug rejected reports are available with `adb shell run-as com.conzo.fieldcapture ls files/quality-rejections` and `adb exec-out run-as com.conzo.fieldcapture cat files/quality-rejections/<filename>`. Keep this development log and any approved media separate from held-out evaluation scenes. Tune cutoffs from labeled development false accepts and false rejects and freeze the resulting version before held-out evaluation.
+5. Pause the DAT preview for more than three seconds and speak an image command. Verify the camera-unavailable prompt and unchanged Review count. Resume preview and verify capture recovers on a fresh frame.
+
+The completed local gate and the saved nameplate and damage captures are ready for Phase 5 extraction work when approved. The remaining quality checks and threshold calibration carry forward. Suggested commit `feat: add offline capture quality and spoken retakes`.

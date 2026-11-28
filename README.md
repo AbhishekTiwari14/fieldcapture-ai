@@ -1,7 +1,7 @@
 # FieldCapture
 Hands-free field inspection prototype for Meta AI glasses using DAT 1.0.x and MockDeviceKit. Designed to turn voice-directed evidence capture into reviewable structured job records and draft estimate items.
 
-**Status.** The Android app saves DAT nameplate and damage images and notes locally. Phase 3 adds offline voice commands alongside the manual controls. Review and JSON export use the same local records. Quality checks, extraction, estimates and upload are later phases. [Verification results](docs/PROGRESS.md)
+**Status.** The Android app saves DAT nameplate and damage images and notes locally. Both manual and offline voice captures run on-device quality checks before saving. Review and JSON export use the same local records. Extraction, estimates and upload are later phases. [Verification results](docs/PROGRESS.md)
 
 ## Developer start
 Open `android/` in Android Studio with JDK 17 and Android SDK 36. From that directory, download the model once and build with PowerShell. Gradle checks the archive SHA-256 and packages it in the APK, so the phone can install the speech model on first use while offline.
@@ -54,6 +54,8 @@ Android needs an installed offline English text-to-speech voice. If the app asks
 The phone microphone supplies 16 kHz mono PCM to Vosk Android 0.3.75 with `vosk-model-small-en-us-0.15` (41,205,931-byte bundled archive, Apache 2.0). Vosk runs locally and provides English dictation. In live testing it passed a nameplate command but misheard damage locations and trade terms such as “subfloor.” Long pauses can end a Vosk utterance. The app keeps no audio recording. Comparative accuracy against Android native remains unmeasured. [Model and licensing](https://alphacephei.com/vosk/models), [DAT speech investigation](docs/SDK_FEASIBILITY.md)
 
 Voice transcripts pass through `CommandParser`, which produces the same typed `JobCommand` the buttons submit. `JobViewModel` serializes job operations and `JobCommandExecutor` routes them to the DAT and store operations. `JobStore` writes the PNG first and commits its metadata and outbox entry in one Room transaction. Notes use only the database transaction. `SpokenFeedback` acknowledges the result after the save returns. Codex was used to implement and verify the Phase 2 storage and Phase 3 voice code. [Offline phone checklist](docs/PROGRESS.md#phase-3-offline-walkthrough)
+
+Image captures check sharpness and exposure. Nameplates also need readable, well-positioned text according to the bundled offline recognizer. After a spoken rejection, correct the issue and say “retake” when the mic resumes, or say “cancel.” A successful damage retake uses the same room and surface. Saved images include the checks and thresholds in job JSON. The current thresholds are provisional pending labeled development captures. [Thresholds and walkthrough](docs/PROGRESS.md#phase-4--offline-image-quality-and-retakes)
 
 ## Intended architecture
 ```mermaid

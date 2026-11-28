@@ -38,6 +38,7 @@ internal data class CameraFrame(
     val bitmap: Bitmap,
     val presentationTimeUs: Long,
     val arrivedAtMs: Long,
+    val generation: Long = 0,
 )
 
 internal enum class CameraIntent { STOPPED, ACTIVE, PAUSED }
@@ -118,6 +119,7 @@ internal class DatCamera(
     private var stopRequested = false
     private var pauseRequested = false
     private var manualRetry = false
+    private var captureGeneration = 0L
 
     init {
         scope.launch {
@@ -286,6 +288,9 @@ internal class DatCamera(
         return _preview.value?.takeIf { watch.canCapture(it.arrivedAtMs, now()) }
     }
 
+    fun isCaptureFrameValid(frame: CameraFrame): Boolean =
+        latestValidFrame()?.generation == frame.generation && watch.canCapture(frame.arrivedAtMs, now())
+
     private fun permissionsReady(): Boolean = _status.value.let {
         it.initialized && it.nearbyGranted && lastRegistration == RegistrationState.REGISTERED &&
             it.permission == DatPermission.GRANTED &&
@@ -443,7 +448,7 @@ internal class DatCamera(
                                 if (_preview.value == null) {
                                     Log.i(TAG, "First decoded DAT frame: ${frame.bitmap.width}x${frame.bitmap.height}")
                                 }
-                                _preview.value = frame
+                                _preview.value = frame.copy(generation = captureGeneration)
                             }
                         }
                     }
@@ -534,6 +539,7 @@ internal class DatCamera(
     }
 
     private fun invalidatePreview() {
+        captureGeneration++
         watch.stop()
         _preview.value = null
         healthySince = null

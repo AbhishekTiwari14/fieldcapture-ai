@@ -68,6 +68,7 @@ internal class VoiceWalkthrough(
         val micGranted: Boolean = false,
         val retry: Int = 0,
         val model: SpeechModel = SpeechModel.AUTO,
+        val announcement: String? = null,
     )
 
     private val inputs = MutableStateFlow(Inputs())
@@ -77,18 +78,38 @@ internal class VoiceWalkthrough(
     private val worker = scope.launch { inputs.collectLatest { run(it) } }
 
     fun start(jobId: String) = inputs.update { it.copy(jobId = jobId, retry = it.retry + 1) }
-    fun stop() = inputs.update { it.copy(jobId = null) }
+    fun stop() = inputs.update { it.copy(jobId = null, announcement = null) }
+    fun announceRetake(message: String) = inputs.update {
+        if (it.foreground) it.copy(announcement = message, retry = it.retry + 1) else it
+    }
 
     fun selectModel(model: SpeechModel) = inputs.update {
         if (it.jobId == null && model in models) it.copy(model = model) else it
     }
 
     fun clearDiagnostics() = _state.update { it.copy(listeningTurn = 0, partial = "", audio = "", attempts = emptyList()) }
-    fun setForeground(foreground: Boolean) = inputs.update { it.copy(foreground = foreground) }
+    fun setForeground(foreground: Boolean) = inputs.update {
+        it.copy(foreground = foreground, announcement = it.announcement.takeIf { foreground })
+    }
     fun setMicPermission(granted: Boolean) = inputs.update { it.copy(micGranted = granted) }
 
     private suspend fun run(input: Inputs) {
         _state.update { it.copy(activeModel = null, selectionMessage = "", audio = "") }
+        val announcement = input.announcement
+        if (input.foreground && announcement != null) {
+            try {
+                publish(input, VoiceStatus.SPEAKING, announcement)
+                if (feedback.prepare() && feedback.speak(announcement)) delay(300)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("FieldCaptureVoice", "Retake feedback failed (${failure.javaClass.simpleName})")
+            } finally {
+                feedback.close()
+                inputs.compareAndSet(input, input.copy(announcement = null))
+            }
+            return
+        }
         val jobId = input.jobId
         if (jobId == null || !input.foreground) {
             publish(input, VoiceStatus.PAUSED, "Voice paused")
@@ -137,7 +158,10 @@ internal class VoiceWalkthrough(
                     val message = when (result) {
                         is ParsedCommand.Ready -> when (val outcome = execute(jobId, result.command)) {
                             CommandOutcome.NOTE_SAVED -> "Observation saved."
-                            else -> outcome.message
+                            else -> if (outcome.isRetake) {
+                                dialogue.awaitRetake(result.command)
+                                "${outcome.message} Say retake when ready, or cancel."
+                            } else outcome.message
                         }
                         is ParsedCommand.Clarify -> result.prompt
                         ParsedCommand.Unrecognized -> "Command not recognized."

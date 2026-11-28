@@ -7,6 +7,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceDialogueTest {
+    @Test fun retakeReusesLocationOnceAndExpiresOrCancels() {
+        var now = 0L
+        val voice = VoiceDialogue { now }
+        val damage = JobCommand.CaptureDamage("kitchen", "north wall")
+        assertEquals(ParsedCommand.Unrecognized, voice.hear("retake"))
+        voice.awaitRetake(damage)
+        assertFalse(voice.hear("do not retake", "retake") is ParsedCommand.Ready)
+        assertEquals(ParsedCommand.Ready(damage), voice.hear("retake"))
+        assertEquals(ParsedCommand.Unrecognized, voice.hear("retake"))
+        voice.awaitRetake(damage)
+        voice.onListening()
+        now += 31_000_000_000
+        assertEquals(ParsedCommand.Unrecognized, voice.hear("retake"))
+        voice.awaitRetake(damage)
+        voice.hear("cancel")
+        assertEquals(ParsedCommand.Unrecognized, voice.hear("retry"))
+    }
+
     @Test fun observedPastTenseNameplateRequiresASeparateConfirmation() {
         val voice = VoiceDialogue()
         assertEquals(ParsedCommand.Unrecognized, voice.hear("a german name plate"))
