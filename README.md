@@ -1,7 +1,7 @@
 # FieldCapture
 Hands-free field inspection prototype for Meta AI glasses using DAT 1.0.x and MockDeviceKit. Designed to turn voice-directed evidence capture into reviewable structured job records and draft estimate items.
 
-**Status.** The Android app saves DAT nameplate and damage images and notes locally. Both manual and offline voice captures run on-device quality checks before saving. Review and JSON export use the same local records. Extraction, estimates and upload are later phases. [Verification results](docs/PROGRESS.md)
+**Status.** The Android app saves quality-checked DAT images and notes locally. Review can request structured extraction and draft estimates from the local FastAPI backend. Results are included in job JSON. Automatic upload and retries are later phases. [Verification results](docs/PROGRESS.md)
 
 ## Developer start
 Open `android/` in Android Studio with JDK 17 and Android SDK 36. From that directory, download the model once and build with PowerShell. Gradle checks the archive SHA-256 and packages it in the APK, so the phone can install the speech model on first use while offline.
@@ -56,6 +56,22 @@ The phone microphone supplies 16 kHz mono PCM to Vosk Android 0.3.75 with `vosk-
 Voice transcripts pass through `CommandParser`, which produces the same typed `JobCommand` the buttons submit. `JobViewModel` serializes job operations and `JobCommandExecutor` routes them to the DAT and store operations. `JobStore` writes the PNG first and commits its metadata and outbox entry in one Room transaction. Notes use only the database transaction. `SpokenFeedback` acknowledges the result after the save returns. Codex was used to implement and verify the Phase 2 storage and Phase 3 voice code. [Offline phone checklist](docs/PROGRESS.md#phase-3-offline-walkthrough)
 
 Image captures check sharpness and exposure. Nameplates also need readable, well-positioned text according to the bundled offline recognizer. After a spoken rejection, correct the issue and say “retake” when the mic resumes, or say “cancel.” A successful damage retake uses the same room and surface. Saved images include the checks and thresholds in job JSON. The current thresholds are provisional pending labeled development captures. [Thresholds and walkthrough](docs/PROGRESS.md#phase-4--offline-image-quality-and-retakes)
+
+## Extraction and draft estimates
+
+From the project root on Windows, with Python 3.12 installed:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.venv\Scripts\python.exe -m uvicorn backend.app.main:from_env --factory --host 127.0.0.1 --port 8000
+```
+
+Configure `GEMINI_API_KEY` in the Git-ignored `.env` using `.env.example` as a template. Set `FIELDCAPTURE_FREE_TIER_CONFIRMED=true` only for a billing-disabled project and evidence approved for Google's free-tier processing. The provider is disabled without both values. The default is `gemini-3.5-flash-lite`, selected on the three-image development run. The backend accepts explicit local requests, and its SQLite file defaults to `runtime/fieldcapture.sqlite3`. [Gemini pricing and data-use terms](https://ai.google.dev/gemini-api/docs/pricing)
+
+For USB debugging, run `adb reverse tcp:8000 tcp:8000`. Open an existing job, choose **Review**, then **Extract fields** on a saved observation. Review shows the processing state, values, evidence provenance and uncalibrated confidence. **Export JSON** includes the source observation, optional OCR lines, results and draft items. Draft items are suggestions for review, with unknown quantities. A failed request can be retried from Review. The original evidence and local outbox entry remain available.
+
+The local contract uses `PUT /v1/jobs/{job_id}/captures/{capture_id}` to durably accept the original payload, `POST …/extract` to request extraction, and `GET` on the capture URL to read the current result. A replay with the same original evidence is idempotent. Reusing a capture ID for a different original returns HTTP 409. The debug APK permits HTTP only to loopback. Keep the development API bound to localhost.
 
 ## Intended architecture
 ```mermaid

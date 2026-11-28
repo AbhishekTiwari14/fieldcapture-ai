@@ -52,6 +52,9 @@ internal data class CaptureRecord(
     val quality: CaptureQuality?,
     val processing: ProcessingStatus = ProcessingStatus.PENDING,
     val sync: SyncStatus = SyncStatus.PENDING,
+    val extraction: ExtractionDetails? = null,
+    @SerialName("extraction_error") val extractionError: String? = null,
+    @SerialName("ocr_lines") val ocrLines: List<String> = emptyList(),
 )
 
 @Serializable
@@ -114,6 +117,7 @@ internal data class ExtractedField<T>(
     val source: String,
     val evidence: List<FieldEvidence>,
     @SerialName("requires_review") val requiresReview: Boolean,
+    val reason: String? = null,
 ) {
     init {
         require(confidence == null || confidence in 0.0..1.0)
@@ -196,6 +200,7 @@ internal data class DraftLineItem(
     val rationale: String,
     @SerialName("capture_ids") val captureIds: List<String>,
     @SerialName("requires_review") val requiresReview: Boolean,
+    val description: String? = null,
 )
 
 // Touch controls and voice submit the same commands.

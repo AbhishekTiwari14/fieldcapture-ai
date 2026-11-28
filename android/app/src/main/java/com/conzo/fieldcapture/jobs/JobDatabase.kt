@@ -85,6 +85,12 @@ internal interface JobDao {
     )
     suspend fun captures(jobId: String): List<CapturePayload>
 
+    @Query("SELECT payloadJson FROM captures WHERE jobId = :jobId AND id = :captureId")
+    suspend fun capturePayload(jobId: String, captureId: String): String?
+
+    @Query("UPDATE captures SET payloadJson = :json WHERE jobId = :jobId AND id = :captureId")
+    suspend fun updateCapturePayload(jobId: String, captureId: String, json: String)
+
     @Query("SELECT imagePath FROM captures WHERE imagePath IS NOT NULL")
     suspend fun imagePaths(): List<String>
 

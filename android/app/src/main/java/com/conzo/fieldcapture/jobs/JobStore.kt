@@ -99,6 +99,28 @@ internal class JobStore(
         if (isAvailable(file, evidence)) BitmapFactory.decodeFile(file.path) else null
     }
 
+    suspend fun imageForExtraction(evidence: ImageEvidence): ByteArray = access {
+        val file = imageFile(evidence.path)
+        require(evidence.sizeBytes in 1..MAX_EXTRACTION_IMAGE_BYTES.toLong())
+        if (!isAvailable(file, evidence)) throw IOException("Saved image is unavailable.")
+        val png = file.readBytes()
+        val checksum = MessageDigest.getInstance("SHA-256").digest(png)
+            .joinToString("") { "%02x".format(it) }
+        if (checksum != evidence.sha256) throw IOException("Saved image hash does not match.")
+        png
+    }
+
+    suspend fun updateExtraction(jobId: String, captureId: String, update: (CaptureRecord) -> CaptureRecord): CaptureRecord? =
+        access {
+            database.withTransaction {
+                val json = dao.capturePayload(jobId, captureId) ?: return@withTransaction null
+                val original = jobJson.decodeFromString<CaptureRecord>(json)
+                val revised = update(original)
+                dao.updateCapturePayload(jobId, captureId, jobJson.encodeToString(revised))
+                revised
+            }
+        }
+
     suspend fun export(id: String): String = access {
         val record = checkNotNull(readJob(id)) { "Job no longer exists." }
         jobJson.encodeToString(record)
@@ -117,7 +139,8 @@ internal class JobStore(
         JobRecord(
             job.schemaVersion, job.id, job.title, job.createdAt, job.updatedAt, captures,
             JobSync(captures.size, captures.count { it.sync != SyncStatus.RECEIVED }),
-            jobJson.decodeFromString(job.draftLineItemsJson), job.status,
+            combineDraftItems(jobJson.decodeFromString<List<DraftLineItem>>(job.draftLineItemsJson) +
+                captures.flatMap { it.extraction?.draftLineItems.orEmpty() }), job.status,
         )
     }
 

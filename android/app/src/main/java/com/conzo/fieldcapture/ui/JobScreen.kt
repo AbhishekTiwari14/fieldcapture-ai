@@ -37,6 +37,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.conzo.fieldcapture.JobViewModel
 import com.conzo.fieldcapture.jobs.CaptureRecord
 import com.conzo.fieldcapture.jobs.EvidenceAvailability
+import com.conzo.fieldcapture.jobs.ExtractedField
+import com.conzo.fieldcapture.jobs.ProcessingStatus
 import com.conzo.fieldcapture.jobs.JobCommand
 import com.conzo.fieldcapture.jobs.JobRecord
 import com.conzo.fieldcapture.jobs.Observation
@@ -98,7 +100,7 @@ internal fun JobScreen(
                                 }
                             }
                             VoiceDiagnostics(voice, model.voice.models, model.voice::selectModel)
-                            Workspace(job, model, state.busy, state.message, export) { actions ->
+                            Workspace(job, model, state.busy, state.extracting != null, state.message, export) { actions ->
                                 CameraPanel(
                                     model, requestNearby, requestCamera, requestDat, registerDat, openSettings, actions,
                                 )
@@ -166,6 +168,7 @@ private fun Workspace(
     job: JobRecord,
     model: JobViewModel,
     busy: Boolean,
+    extracting: Boolean,
     message: String,
     export: (String) -> Unit,
     camera: @Composable (@Composable (Boolean) -> Unit) -> Unit,
@@ -196,8 +199,16 @@ private fun Workspace(
             TextButton({ deleting = true }, enabled = !busy) { Text("Delete job") }
         }
         if (job.captures.isEmpty()) Text("No saved captures or notes.")
+        if (job.draftLineItems.isNotEmpty()) {
+            Text("Draft estimate", style = MaterialTheme.typography.titleMedium)
+            job.draftLineItems.forEach { item ->
+                Text("${item.code} · ${item.description ?: item.rationale}")
+                Text("Quantity unknown · ${item.unit} · ${item.captureIds.size} linked observation(s) · Review required",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
         job.captures.asReversed().forEach { capture ->
-            key(capture.id) { SavedCapture(capture, model) }
+            key(capture.id) { SavedCapture(capture, model, extracting) }
         }
     } else {
         camera { fresh ->
@@ -284,7 +295,7 @@ private fun TitleDialog(title: String, initial: String, dismiss: () -> Unit, sav
 }
 
 @Composable
-private fun SavedCapture(capture: CaptureRecord, model: JobViewModel) {
+private fun SavedCapture(capture: CaptureRecord, model: JobViewModel, extracting: Boolean) {
     var showing by rememberSaveable { mutableStateOf(false) }
     val label = when (val observation = capture.observation) {
         is Observation.Nameplate -> "Nameplate"
@@ -296,11 +307,56 @@ private fun SavedCapture(capture: CaptureRecord, model: JobViewModel) {
     Text(capture.capturedAt, style = MaterialTheme.typography.bodySmall)
     val note = capture.observation as? Observation.Note
     if (note != null) Text(note.text)
+    val status = when (capture.processing) {
+        ProcessingStatus.PENDING -> "Extraction pending"
+        ProcessingStatus.PROCESSING -> "Extraction processing"
+        ProcessingStatus.COMPLETE -> "Extraction completed"
+        ProcessingStatus.NEEDS_REVIEW -> "Extraction completed · Review required"
+        ProcessingStatus.FAILED -> "Extraction failed"
+    }
+    Text(status)
+    capture.extractionError?.let { Text(it.replace('_', ' '), style = MaterialTheme.typography.bodySmall) }
+    if (capture.extraction != null) {
+        val fields: List<Pair<String, ExtractedField<*>?>> = when (val observation = capture.observation) {
+            is Observation.Nameplate -> with(observation.fields) {
+                listOf("Make" to make, "Model" to this.model, "Serial number" to serialNumber, "Manufacture date" to manufactureDate)
+            }
+            is Observation.Damage -> with(observation.fields) {
+                listOf("Room" to room, "Surface" to surface, "Visible damage" to damageType,
+                    "Rough extent" to roughSize, "Measured area" to areaSqFt)
+            }
+            is Observation.Note -> with(observation.fields) {
+                listOf("Observation" to this.observation, "Location" to location, "Category" to category, "Follow-up" to followUp)
+            }
+        }
+        Text("Confidence scores are uncalibrated.", style = MaterialTheme.typography.bodySmall)
+        fields.forEach { (name, field) -> ReviewField(name, field) }
+    }
+    if (capture.processing != ProcessingStatus.COMPLETE && capture.processing != ProcessingStatus.NEEDS_REVIEW) {
+        TextButton({ model.extract(capture.id) }, enabled = !extracting && capture.evidence?.availability != EvidenceAvailability.MISSING) {
+            Text(when (capture.processing) {
+                ProcessingStatus.FAILED -> "Retry extraction"
+                ProcessingStatus.PROCESSING -> "Check or resume extraction"
+                else -> "Extract fields"
+            })
+        }
+    }
     capture.evidence?.let { evidence ->
         if (evidence.availability == EvidenceAvailability.MISSING) Text("Saved image is missing.")
         else TextButton({ showing = true }) { Text("View image") }
     }
     if (showing) SavedImageDialog(capture, label, model) { showing = false }
+}
+
+@Composable
+private fun ReviewField(name: String, field: ExtractedField<*>?) {
+    val value = field?.value?.toString() ?: "Unavailable"
+    val details = field?.let {
+        val score = it.confidence?.let { confidence -> "${(confidence * 100).toInt()}%" } ?: "unscored"
+        " · ${it.source} · $score" + if (it.requiresReview) " · review" else ""
+    }.orEmpty()
+    Text("$name: $value$details")
+    field?.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
 @Composable

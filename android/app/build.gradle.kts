@@ -30,9 +30,20 @@ android {
             localProperties.getProperty("mwdat_application_id", "0")
         manifestPlaceholders["mwdat_client_token"] =
             localProperties.getProperty("mwdat_client_token", "0")
+        val extractionUrl = localProperties.getProperty("fieldcapture_backend_url", "")
+        require(extractionUrl.isEmpty() || extractionUrl.matches(Regex("https://[a-zA-Z0-9.:/_-]+"))) {
+            "fieldcapture_backend_url must be HTTPS."
+        }
+        buildConfigField("String", "EXTRACTION_URL", "\"$extractionUrl\"")
     }
 
     buildFeatures { buildConfig = true }
+    buildTypes {
+        debug {
+            val url = localProperties.getProperty("fieldcapture_backend_url", "http://127.0.0.1:8000")
+            buildConfigField("String", "EXTRACTION_URL", "\"$url\"")
+        }
+    }
     androidResources { noCompress += "zip" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
