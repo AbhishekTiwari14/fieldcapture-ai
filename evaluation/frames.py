@@ -102,6 +102,13 @@ def label_sheet(folder, records):
             "notes": "",
         })
     write(path, labels)
+    queue = [{"id": f["frame_id"], "type": f["observation"]["type"], "time": f["captured_at"]}
+             for f in sorted(records, key=lambda item: item["captured_at"])]
+    draft_path = folder / "draft-references.json"
+    bundle = {"split": folder.name, "frames": queue, "labels": labels,
+              "drafts": read(draft_path) if draft_path.exists() else {}, "exclusions": exclusions(folder, records)}
+    (folder / "label-queue.js").write_bytes(b"window.fieldCaptureLabels = " + encode(bundle))
+    shutil.copyfile(Path(__file__).with_name("labels.html"), folder / "label-review.html")
 
 
 def check_labels(records, labels):
@@ -128,26 +135,58 @@ def signature(records, labels):
     return digest(encode({"frames": records, "labels": labels}))
 
 
+def exclusions(folder, records):
+    path = folder / "exclusions.json"
+    items = read(path) if path.exists() else {}
+    if set(items) - {f["frame_id"] for f in records} or any(not reason.strip() for reason in items.values()):
+        raise ValueError("Exclusions need a recorded reason and an archived frame ID.")
+    return items
+
+
+def scene_overlap(folder, records, labels):
+    path = folder.with_name("development") / "labels.json"
+    development = read(path) if path.exists() else {}
+    groups = {item["scene_group"].strip().casefold() for item in development.values() if item["scene_group"].strip()}
+    path = folder / "scene-overlap.json"
+    known = read(path) if path.exists() else {}
+    return sorted(f["frame_id"] for f in records if f["frame_id"] in known or
+                  labels[f["frame_id"]]["scene_group"].strip().casefold() in groups)
+
+
+def preliminary_set(folder, records, labels):
+    selected = [f for f in records if labels.get(f["frame_id"], {}).get("verified") is True]
+    if not selected:
+        raise ValueError("No frames have independently verified labels.")
+    labels = {f["frame_id"]: labels[f["frame_id"]] for f in selected}
+    check_labels(selected, labels)
+    other = folder.with_name("development" if folder.name == "held-out" else "held-out")
+    other_frames = frames(other)
+    hashes = {f["image"]["sha256"] for f in selected}
+    if hashes & {f["image"]["sha256"] for f in other_frames}:
+        raise ValueError("Development and evaluation share an identical frame.")
+    return selected, labels
+
+
 def freeze(folder, records, labels):
     if folder.name != "held-out" or len(records) < 40:
-        raise ValueError("Freeze requires at least 40 held-out frames.")
+        raise ValueError("Freeze requires at least 40 evaluation frames, including shared and unseen scenes.")
+    if len({f["image"]["sha256"] for f in records}) != len(records):
+        raise ValueError("Evaluation contains identical frames.")
     if (sum(f["observation"]["type"] == "nameplate" for f in records) < 10
             or sum(item["conditions"]["low_light"] for item in labels.values()) < 10):
         raise ValueError("Freeze needs at least 10 nameplates and 10 low-light frames.")
     other = folder.with_name("development")
     other_frames = frames(other)
     if other_frames:
-        other_labels = read(other / "labels.json")
-        check_labels(other_frames, other_labels)
-        groups = {label["scene_group"].strip().casefold() for label in labels.values()}
-        if groups & {label["scene_group"].strip().casefold() for label in other_labels.values()} or (
-            {frame["image"]["sha256"] for frame in records} & {frame["image"]["sha256"] for frame in other_frames}
-        ):
-            raise ValueError("Development and held-out share a scene group or identical frame.")
+        other_exclusions = exclusions(other, other_frames)
+        other_frames = [f for f in other_frames if f["frame_id"] not in other_exclusions]
+        if {f["image"]["sha256"] for f in records} & {f["image"]["sha256"] for f in other_frames}:
+            raise ValueError("Development and evaluation share an identical frame.")
     versions = sorted({frame["quality"]["assessment_version"] for frame in records})
     if len(versions) != 1:
         raise ValueError("Use one analyzer version for held-out collection.")
-    stamp = {"dataset_sha256": signature(records, labels), "frames": len(records), "analyzer_versions": versions}
+    stamp = {"dataset_sha256": signature(records, labels), "frames": len(records), "analyzer_versions": versions,
+             "scene_overlap_ids": scene_overlap(folder, records, labels)}
     path = folder / "frozen.json"
     if path.exists() and read(path) != stamp:
         raise ValueError("The frozen dataset changed.")
@@ -172,8 +211,12 @@ def infer(folder, records, args):
     for frame in queued:
         identifier = frame["frame_id"]
         dest = output / f"{identifier}.json"
-        if dest.exists() and (not args.retry_failed or read(dest).get("result")):
-            continue
+        if dest.exists():
+            previous = read(dest)
+            if previous["frame_id"] != identifier or previous["sha256"] != frame["image"]["sha256"]:
+                raise ValueError(f"Prediction evidence mismatch for {identifier}")
+            if not args.retry_failed or previous.get("result"):
+                continue
         raw = (folder / "frames" / frame["image"]["path"]).read_bytes()
         image = {key: val for key, val in frame["image"].items() if key not in {"path", "availability"}}
         image["png_base64"] = base64.b64encode(raw).decode()
@@ -213,7 +256,7 @@ def latency(values):
             "p95_ms": ordered[math.ceil(.95 * len(ordered)) - 1] if ordered else None}
 
 
-def score(folder, records, labels):
+def score(folder, records, labels, *, preliminary=None, cohort=None):
     quality, status, fields, bins = Counter(), Counter(), defaultdict(Counter), defaultdict(Counter)
     condition_quality = defaultdict(Counter)
     failures, provider_times, wall_times, usage = [], [], [], Counter()
@@ -251,6 +294,8 @@ def score(folder, records, labels):
             measured = fields[f"{frame['observation']['type']}.{key}"]
             visible = readability == "visible"
             measured["visible_total" if visible else "unknown_total"] += 1
+            measured["visible_accepted"] += int(visible and accepted)
+            measured["usable_visible_total"] += int(visible and label["usable"])
             if not result or key not in result["fields"]:
                 measured["unmeasured"] += 1
                 continue
@@ -259,6 +304,7 @@ def score(folder, records, labels):
             correct = visible and value is not None and normal(key, value) == normal(key, truth["value"])
             measured["visible_scored" if visible else "unknown_scored"] += 1
             measured["exact_matches"] += int(correct)
+            measured["usable_exact_matches"] += int(correct and label["usable"])
             measured["abstentions"] += int(value is None)
             measured["correct_abstentions"] += int(not visible and value is None)
             measured["unsupported_claims"] += int(not visible and value is not None)
@@ -277,7 +323,9 @@ def score(folder, records, labels):
         return numerator / denominator if denominator else None
     for measured in fields.values():
         measured["exact_accuracy"] = ratio(measured["exact_matches"], measured["visible_scored"])
+        measured["accepted_visible_coverage"] = ratio(measured["visible_scored"], measured["visible_accepted"])
         measured["end_to_end_visible_yield"] = ratio(measured["exact_matches"], measured["visible_total"])
+        measured["end_to_end_usable_visible_yield"] = ratio(measured["usable_exact_matches"], measured["usable_visible_total"])
         measured["unknown_abstention_rate"] = ratio(measured["correct_abstentions"], measured["unknown_scored"])
     for bucket in bins.values():
         bucket["accuracy"] = ratio(bucket["correct"], bucket["predictions"])
@@ -295,8 +343,24 @@ def score(folder, records, labels):
                   reported_usage=usage, five_worst=ranked[:5])
     report["quality"]["accept_precision"] = ratio(quality["true_accept"], quality["true_accept"] + quality["false_accept"])
     report["quality"]["accept_recall"] = ratio(quality["true_accept"], quality["true_accept"] + quality["false_reject"])
-    write(folder / "report.json", report)
-    print(f"Report in {folder / 'report.json'}")
+    if preliminary is not None:
+        report["preliminary"] = preliminary
+    suffix = ".preliminary" if preliminary is not None else ""
+    if cohort:
+        report["cohort"] = cohort
+        suffix += f".{cohort}"
+    report_path = folder / f"report{suffix}.json"
+    write(report_path, report)
+    print(f"Report in {report_path}")
+
+
+def score_split(folder, records, labels, *, preliminary=None, overlap=None):
+    score(folder, records, labels, preliminary=preliminary)
+    if folder.name == "held-out":
+        overlap = set(scene_overlap(folder, records, labels) if overlap is None else overlap)
+        for cohort, shared in (("scene-overlap", True), ("strict-held-out", False)):
+            rows = [f for f in records if (f["frame_id"] in overlap) == shared]
+            score(folder, rows, labels, preliminary=preliminary, cohort=cohort)
 
 
 def main():
@@ -307,6 +371,7 @@ def main():
     parser.add_argument("--interval", type=float, help="Minimum seconds between generation requests")
     parser.add_argument("--approve-media", action="store_true")
     parser.add_argument("--retry-failed", action="store_true")
+    parser.add_argument("--preliminary", action="store_true", help="Use only verified labels before the final freeze")
     args = parser.parse_args()
     folder = ROOT / args.split
     if args.command == "pull":
@@ -319,16 +384,35 @@ def main():
             parser.error("Labels are frozen.")
         return label_sheet(folder, records)
     labels = read(folder / "labels.json")
-    check_labels(records, labels)
-    if args.command == "freeze":
-        return freeze(folder, records, labels)
-    if args.split == "held-out" and read(folder / "frozen.json")["dataset_sha256"] != signature(records, labels):
-        parser.error("Held-out data differ from the frozen hash.")
+    archived_count = len(records)
+    excluded = exclusions(folder, records)
+    records = [f for f in records if f["frame_id"] not in excluded]
+    labels = {fid: label for fid, label in labels.items() if fid not in excluded}
+    if not records:
+        parser.error("All archived frames are excluded from evaluation.")
+    if args.preliminary:
+        if args.command not in {"infer", "score"} or (folder / "frozen.json").exists():
+            parser.error("Preliminary inference and scoring require an unfrozen split.")
+        selected, labels = preliminary_set(folder, records, labels)
+        if args.command == "score":
+            return score_split(folder, selected, labels, preliminary={
+                "archive_frames": archived_count, "excluded_frames": len(excluded), "verified_frames": len(selected),
+                "verified_subset_sha256": signature(selected, labels),
+                "unverified_frames": len(records) - len(selected),
+            })
+        records = selected
+    else:
+        check_labels(records, labels)
+        if args.command == "freeze":
+            return freeze(folder, records, labels)
+        if args.split == "held-out" and read(folder / "frozen.json")["dataset_sha256"] != signature(records, labels):
+            parser.error("Held-out data differ from the frozen hash.")
     if args.command == "infer":
         if args.limit is None or args.limit < 1 or args.interval is None or not math.isfinite(args.interval) or args.interval < 0:
             parser.error("Set --limit and --interval from the project quota.")
         return infer(folder, records, args)
-    return score(folder, records, labels)
+    overlap = read(folder / "frozen.json").get("scene_overlap_ids") if args.split == "held-out" else None
+    return score_split(folder, records, labels, overlap=overlap)
 
 
 if __name__ == "__main__":

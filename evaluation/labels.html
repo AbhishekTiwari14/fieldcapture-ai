@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FieldCapture reference labels</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 1rem auto; padding: 0 1rem; max-width: 76rem; font: 1rem/1.45 system-ui, sans-serif; color: #142421; background: #f2f6f4 }
+  h1, h2 { margin: .35rem 0 }
+  main { display: grid; grid-template-columns: minmax(18rem, 1fr) minmax(22rem, 1.2fr); gap: 1rem }
+  section, form { padding: 1rem; background: white; border: 1px solid #a8bfb6; border-radius: .5rem }
+  img { display: block; width: 100%; max-height: 74vh; object-fit: contain; background: #162b25 }
+  label { display: grid; gap: .2rem }
+  p { margin: .45rem 0 }
+  fieldset { margin: .7rem 0; border: 1px solid #a8bfb6; padding: .5rem }
+  input, select, textarea, button { font: inherit; padding: .4rem; border: 1px solid #527368; border-radius: .25rem; color: inherit; background: white; min-width: 0 }
+  button { cursor: pointer }
+  button.primary { background: #005a53; color: white }
+  .row { display: flex; gap: .4rem; align-items: end; flex-wrap: wrap }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem }
+  .field { display: grid; grid-template-columns: minmax(8rem, auto) 1fr; align-items: end; gap: .4rem; margin: .35rem 0 }
+  #status { min-height: 1.5rem }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr } img { max-height: 48vh } }
+</style>
+<h1>FieldCapture reference labels</h1>
+<p>Judge the original PNG before reading app or model results. If a field is cropped or illegible, mark it <b>Unreadable</b> even when you know the value. Use <b>Absent</b> when the source omits it, and <b>Not applicable</b> for fields such as area with no measurement.</p>
+<p>Record a scene group for the physical appliance or wall area. Reuse it across all views and check that it is absent from the other split. Use the technician's actual room and surface for damage. Judge usability for the intended subject and mark each visible quality issue. For damage extent use small for a small localized patch, medium for a localized region, and large for widespread visible damage.</p>
+<p class="row"><button id="download">Download reviewed labels</button><button id="draft">Fill blank reference fields from visual draft</button><output id="progress"></output></p>
+<main>
+  <section>
+    <h2 id="title"></h2>
+    <p id="time"></p>
+    <p class="row"><button id="prev" aria-label="Previous frame">Previous</button><button id="next" aria-label="Next frame">Next</button><label>Jump to frame <select id="jump"></select></label></p>
+    <a id="original" target="_blank" rel="noopener" aria-label="Open original image"><img id="image" alt="Original evaluation frame"></a>
+  </section>
+  <form id="review">
+    <p class="row"><label>Scene group <input id="group" required placeholder="e.g. fridge-label-1"></label><button id="same" type="button">Use previous scene group</button></p>
+    <label>Usable for intended capture <select id="usable" required></select></label>
+    <fieldset><legend>Image has these issues</legend><div class="fields" id="conditions"></div><p><button id="clear-conditions" type="button">Mark remaining conditions No</button></p></fieldset>
+    <fieldset id="reference"><legend>Reference fields</legend></fieldset>
+    <label>Notes, retake pair or uncertainty <textarea id="notes" rows="2"></textarea></label>
+    <p class="row"><button id="verify" type="submit" class="primary">Verify this frame and continue</button></p>
+    <p id="status" role="status"></p>
+  </form>
+</main>
+<script src="label-queue.js"></script>
+<script>
+  const {split, frames, labels, drafts, exclusions} = window.fieldCaptureLabels;
+  const localKey = `fieldcapture-reference:${location.pathname}`;
+  const $ = id => document.getElementById(id);
+  const terms = {
+    low_light: "Low light", blur: "Blur", framing: "Poor framing", overexposure: "Overexposure",
+    make: "Make", model: "Model", serial_number: "Serial number", manufacture_date: "Manufacture date",
+    room: "Room", surface: "Surface", damage_type: "Visible damage type", rough_size: "Rough extent",
+    area_sq_ft: "Measured area (sq ft)"
+  };
+  const yesNo = [["", "Select"], ["true", "Yes"], ["false", "No"]];
+  const readability = [["", "Select"], ["visible", "Visible"], ["unreadable", "Unreadable"],
+    ["absent", "Absent"], ["not_applicable", "Not applicable"]];
+  try {
+    const drafts = JSON.parse(localStorage.getItem(localKey) || "{}");
+    for (const {id} of frames) if (drafts[id]) labels[id] = drafts[id];
+  } catch { /* Download remains available without browser storage. */ }
+  const needsReview = frame => !exclusions[frame.id] && !labels[frame.id].verified;
+  let index = Math.max(0, frames.findIndex(needsReview));
+  const current = () => labels[frames[index].id];
+  const boolean = value => value === "" ? null : value === "true";
+  function choices(select, options, value) {
+    select.replaceChildren(...options.map(([key, name]) => new Option(name, key)));
+    select.value = value == null ? "" : String(value);
+    select.required = true;
+    return select;
+  }
+  function persist() {
+    try { localStorage.setItem(localKey, JSON.stringify(labels)); } catch { /* Download remains available. */ }
+    const scorable = frames.filter(frame => !exclusions[frame.id]);
+    const count = scorable.filter(frame => labels[frame.id].verified).length;
+    $("progress").textContent = `${count} of ${scorable.length} ${split} frames verified · ${frames.length - scorable.length} excluded`;
+    $("status").textContent = exclusions[frames[index].id] || (current().verified ? "Verified" : "Awaiting independent verification");
+  }
+  function display() {
+    const frame = frames[index];
+    const label = current();
+    $("image").src = $("original").href = `frames/${frame.id}.png`;
+    $("title").textContent = `${index + 1} of ${frames.length} · ${frame.type}`;
+    $("time").textContent = `${new Date(frame.time).toLocaleString()} · ${frame.id.slice(0, 8)}`;
+    $("group").value = label.scene_group;
+    $("notes").value = label.notes;
+    choices($("usable"), yesNo, label.usable);
+    $("conditions").replaceChildren(...Object.entries(label.conditions).map(([key, value]) => {
+      const control = choices(document.createElement("select"), yesNo, value);
+      control.id = key;
+      const field = document.createElement("label");
+      field.append(terms[key], control);
+      return field;
+    }));
+    const legend = document.createElement("legend");
+    legend.textContent = "Reference fields";
+    $("reference").replaceChildren(legend, ...Object.entries(label.fields).map(([key, field]) => {
+      const row = document.createElement("div");
+      row.className = "field";
+      const state = choices(document.createElement("select"), readability, field.readability);
+      const input = document.createElement("input");
+      state.id = key;
+      input.id = `${key}-value`;
+      input.type = key === "area_sq_ft" ? "number" : "text";
+      if (input.type === "number") { input.min = "0"; input.step = "any"; }
+      input.placeholder = key === "manufacture_date" ? "YYYY, YYYY-MM or YYYY-MM-DD" : "Verified value";
+      input.setAttribute("aria-label", `${terms[key]} value`);
+      input.value = field.value ?? "";
+      input.disabled = state.value !== "visible";
+      input.required = !input.disabled;
+      const caption = document.createElement("label");
+      caption.append(terms[key], state);
+      row.append(caption, input);
+      return row;
+    }));
+    $("jump").replaceChildren(...frames.map((item, i) => new Option(
+      `${i + 1}. ${item.type}${exclusions[item.id] ? " · excluded" : labels[item.id].verified ? " · verified" : ""}`, i, false, i === index)));
+    $("prev").disabled = $("same").disabled = index === 0;
+    $("next").disabled = index === frames.length - 1;
+    $("verify").disabled = Boolean(exclusions[frame.id]);
+    $("draft").disabled = !drafts[frame.id] || Boolean(exclusions[frame.id]) || !!label.verified;
+    persist();
+  }
+  function save(verified) {
+    const label = current();
+    label.scene_group = $("group").value.trim();
+    label.usable = boolean($("usable").value);
+    label.notes = $("notes").value.trim();
+    label.verified = verified;
+    for (const key of Object.keys(label.conditions)) label.conditions[key] = boolean($(key).value);
+    for (const key of Object.keys(label.fields)) {
+      const state = $(key).value;
+      const input = $(`${key}-value`);
+      input.disabled = state !== "visible";
+      input.required = !input.disabled;
+      const value = input.value.trim();
+      label.fields[key] = {readability: state || null, value: input.disabled || !value ? null :
+        input.type === "number" ? Number(value) : value};
+    }
+    persist();
+  }
+  $("review").addEventListener("input", () => save(false));
+  $("review").addEventListener("submit", event => {
+    event.preventDefault();
+    save(false);
+    if (!current().scene_group || Object.values(current().fields).some(f => f.readability === "visible" && f.value === null)) {
+      $("status").textContent = "Enter a scene group and a value for each visible field.";
+      return;
+    }
+    save(true);
+    const pending = [...frames.slice(index + 1), ...frames.slice(0, index)].find(needsReview);
+    if (pending) { index = frames.indexOf(pending); display(); }
+  });
+  $("same").onclick = () => { $("group").value = labels[frames[index - 1].id].scene_group; save(false); };
+  $("prev").onclick = () => { index--; display(); };
+  $("next").onclick = () => { index++; display(); };
+  $("jump").onchange = () => { index = Number($("jump").value); display(); };
+  $("clear-conditions").onclick = () => {
+    for (const key of Object.keys(current().conditions)) if (!$(key).value) $(key).value = "false";
+    save(false);
+  };
+  $("draft").onclick = () => {
+    const suggestion = drafts[frames[index].id];
+    const label = current();
+    if (!label.scene_group) label.scene_group = suggestion.scene_group;
+    if (!label.notes) label.notes = suggestion.notes;
+    for (const [key, value] of Object.entries(suggestion.fields)) if (!label.fields[key].readability) label.fields[key] = value;
+    for (const [key, value] of Object.entries(suggestion.conditions || {})) if (label.conditions[key] === null) label.conditions[key] = value;
+    if (label.usable === null && typeof suggestion.usable === "boolean") label.usable = suggestion.usable;
+    display();
+  };
+  $("download").onclick = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(labels, null, 2) + "\n"], {type: "application/json"}));
+    const download = document.createElement("a");
+    download.href = url;
+    download.download = `${split}-labels.json`;
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  display();
+</script>
+</html>
