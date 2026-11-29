@@ -3,6 +3,8 @@ Hands-free field inspection prototype for Meta AI glasses using DAT 1.0.x and Mo
 
 **Status.** The Android app saves quality-checked DAT images and notes locally. WorkManager delivers saved observations to a configured FastAPI backend when connectivity is available. Review and job JSON show upload state, extraction results and draft estimates. [Verification results](docs/PROGRESS.md)
 
+**Submission.** The recorded demo runs **4:45.455**. The verified evidence ZIP contains three genuine job exports and their five original DAT images, the evaluation evidence and report, and the hardware memo. The video and ZIP are separate private submission artifacts. [Submission audit](docs/SUBMISSION_CHECKLIST.md)
+
 ## Reviewer quick start
 
 **The target is under 10 minutes with prerequisites installed.** Use Windows PowerShell, JDK 17, Android SDK Platform 36, Build Tools 35.0.0, platform-tools on PATH, Python 3.12, and a USB-authorized Android 12 or newer phone. Android Studio can install the SDK components and accept their licenses. A cached Android verification build took 58.7 seconds, and a fresh Python environment installed from cached packages in 6.2 seconds. The full clean-checkout time, including first downloads, remains unmeasured. [Setup audit](docs/SUBMISSION_CHECKLIST.md#repository-and-setup-audit)
@@ -63,7 +65,7 @@ The phone microphone supplies 16 kHz mono PCM to Vosk Android 0.3.75 with `vosk-
 
 Voice transcripts pass through `CommandParser`, which produces the same typed `JobCommand` the buttons submit. `JobViewModel` serializes job operations and `JobCommandExecutor` routes them to the DAT and store operations. `JobStore` writes the PNG first and commits its metadata and outbox entry in one Room transaction. Notes use only the database transaction. `SpokenFeedback` acknowledges the result after the save returns. Codex was used to implement and verify the Phase 2 storage and Phase 3 voice code. [Offline phone checklist](docs/PROGRESS.md#phase-3-offline-walkthrough)
 
-Image captures check sharpness and exposure. Nameplates also need readable, well-positioned text according to the bundled offline recognizer. After a spoken rejection, correct the issue and say “retake” when the mic resumes, or say “cancel.” A successful damage retake uses the same room and surface. Saved images include the checks and thresholds in job JSON. The current thresholds are provisional pending labeled development captures. [Thresholds and walkthrough](docs/PROGRESS.md#phase-4--offline-image-quality-and-retakes)
+Image captures check sharpness and exposure. Nameplates also need readable, well-positioned text according to the bundled offline recognizer. After a spoken rejection, correct the issue and say “retake” when the mic resumes, or say “cancel.” A successful damage retake uses the same room and surface. Saved images include the checks and thresholds in job JSON. The test set measures the provisional gate thresholds. [Thresholds and walkthrough](docs/PROGRESS.md#phase-4--offline-image-quality-and-retakes) · [Evaluation](evaluation/REPORT.md)
 
 ## Extraction and draft estimates
 
@@ -106,25 +108,25 @@ flowchart TD
 
 - Kotlin and Compose run the verified DAT 1.0.1 handset mock. Room and WorkManager separate local acceptance, durable upload and extraction.
 - Android on-device recognition with bundled Vosk fallback keeps commands offline. Bundled ML Kit supplies label OCR. FastAPI and SQLite keep the prototype backend local. Gemini 3.5 Flash-Lite supplies structured suggestions, and local rules map supported observations to 12 draft codes. [Technology decisions](docs/TECH_STACK.md) · [Decision log](docs/DECISIONS.md)
-- OpenAI Codex assisted with implementation, regression tests, device checks, scripts and this documentation. The developer supplied the genuine scenes, spoken trials and manual observations. Gemini generated extraction outputs. Ground-truth labeling and the final recording require human verification.
+- OpenAI Codex assisted with implementation, regression tests, device checks, scripts and documentation, and suggested draft values and lighting labels for some evaluation frames. The developer captured the scenes, performed the spoken trials and reviewed the reference labels against the originals. Gemini generated the evaluated extraction outputs. Inter-rater agreement was unmeasured.
 
 ## Measured usage and limitations
 
-- Gemini 3.5 Flash-Lite completed three archived DAT images in 1.54–3.31 seconds each (3,627 input and 350 output tokens total). The three calls cost an estimated **$0 on the confirmed free tier**, or **$0.00196** at published standard paid rates. These are development-image costs. Whole-job cost and final accuracy remain unmeasured. Offline speech and OCR carry no per-call provider charge. [Measured run](docs/PROGRESS.md#phase-5-live-verification--28-november-2026-ist) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)
+- The frozen test set contains **44 reviewed frames**, including **11 nameplates and 15 low-light frames**. Gate accept precision was **18/19 (94.7%)** and recall was **18/26 (69.2%)**. The gate rejected all 15 low-light frames. All **12 approved** Gemini calls completed. They reported **16,141 tokens**, **2.75 s median / 8.56 s p95** provider latency and **$0.00 estimated free-tier cost**. Seven gate-passed frames lacked cloud approval and remain unscored for extraction. [Evaluation report](evaluation/REPORT.md)
+- Make and model each scored **3/3** on accepted views of a single scene-overlapping dispenser and **3/11** end to end. The gate rejected all three strictly held-out nameplates. Exact damage scores were **9/9 room**, **1/9 surface**, **0/5 visible damage type** and **2/5 rough extent**. Room and surface are technician-reported slots. Exact scoring includes target mismatches and vocabulary differences. The test had no readable serial or manufacture-date references with completed predictions, and both fields correctly abstained in all three scored cases. The report lists the five worst failures and separates development, overlapping scenes and strictly held-out scenes. [Per-field results and failures](evaluation/REPORT.md#per-field-extraction-and-abstention)
 - Verified hardware is one Android 16 phone with MockDeviceKit. Physical glasses optics, microphone behavior, battery and field link recovery are open. Android speech needs a compatible installed language pack or Vosk fallback. Vosk can mishear trade words and locations.
 - Nameplate OCR can disagree with vision, causing conservative abstention. Quality thresholds remain provisional. Images support visible conditions and qualitative extent. Measured area, repair scope, quantities and prices require separate evidence. Confidence is uncalibrated.
 - The debug backend is local-only and unauthenticated. WorkManager can be deferred by Android. Phone sync was verified with the reverse tunnel removed during the offline leg and restored for the online leg. [Recovery results](docs/PROGRESS.md#phase-6--durable-offline-synchronization)
+- Stretch goals remain incomplete. The per-image time and cost measurements establish a baseline. Whole-job cost and latency and the proposed 50% reduction were unmeasured. Marker-based area estimation was not implemented.
 
 ## Two more weeks
 
-- **Week 1:** Collect and freeze the held-out set, label readability independently, and retest close labels, low light and sync interruptions. Run the planned five-technician glasses pilot if equipment and consent are available.
+- **Week 1:** Recheck close-label, low-light and sync failures on fresh scenes. Run the planned five-technician glasses pilot if equipment and consent are available.
 - **Week 2:** Fix the highest-impact measured failures, including any exact-text or recovery problems. Reassess confidence and retakes on untouched scenes. Verify a clean reviewer setup and retest production prerequisites for real glasses.
 
 ## Submission materials
 
 - [One-page hardware memo](docs/HARDWARE_MEMO.md)
-- [Evaluation report structure](evaluation/REPORT.md) · [Collection and labeling](evaluation/COLLECTION.md)
-- [Demo recording plan](docs/DEMO_SCRIPT.md) · [Walkthrough exports](docs/WALKTHROUGH_RECORDS.md)
+- [Final evaluation report](evaluation/REPORT.md) · [Collection and labeling](evaluation/COLLECTION.md)
+- [Demo walkthrough plan](docs/DEMO_SCRIPT.md) · [Walkthrough export method](docs/WALKTHROUGH_RECORDS.md)
 - [Assignment audit and final checklist](docs/SUBMISSION_CHECKLIST.md) · [Progress and actual verification](docs/PROGRESS.md)
-
-Final evaluation results, the recorded demo and the three share-approved walkthrough bundles are pending.
